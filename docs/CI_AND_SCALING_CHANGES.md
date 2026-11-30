@@ -132,6 +132,23 @@ Every value can be overridden in `.env` (`APP_MEM`, `DB_MEM`, `PG_SHARED_BUFFERS
 | **Dependency review** | PRs | Blocks PRs that *add* a dependency with a known high or critical vulnerability. |
 | **Trivy** | every image build | OS and library CVEs in the shipped container. |
 
+#### What the new scan found on its first run
+
+On its very first run, the Trivy step **failed the build with 12 CRITICAL CVEs** in the shipped image. All were in libraries, none in the OS layer:
+
+| Library | Was | Now | How |
+|---|---|---|---|
+| Tomcat (`tomcat-embed-core`) | 10.1.48 | **10.1.62** | Spring Boot 3.5.7 → 3.5.16, plus a `tomcat.version` override because even Boot 3.5.16's Tomcat had open CVEs |
+| Spring Security Web | 6.5.6 | **6.5.11** | Spring Boot upgrade |
+| BouncyCastle | 1.82 | **1.87** | `bouncycastle.version` property |
+| Spring Web MVC | 6.2.12 | 6.2.19 | Upgraded, but 2 CVEs are only fixed in **Spring Framework 7** (Spring Boot 4) |
+
+Several of the Tomcat CVEs were authentication and authorisation bypasses. These had been in the image the whole time, and CI was green. **That's exactly why you scan the artifact you ship, not just the source.**
+
+For the 2 Spring MVC CVEs I **documented a risk acceptance instead of hiding them**. They affect `XsltView` and view-rendered Server-Sent Events, and KeyVault uses neither (its API returns JSON only; grep confirms no `XsltView` or `SseEmitter`). The fix is a major framework migration. `.trivyignore` lists them **with the reason and an expiry date** (`exp:2027-03-01`). After that date the scan fails again and forces a re-review, so the acceptance can't quietly become permanent.
+
+> **Interview point:** a vulnerability scanner gives you a list, not a decision. For each finding: upgrade if a fix exists. If it doesn't, check whether the vulnerable code path is reachable. If you accept the risk, write down why and give it an expiry. Never just lower the severity threshold until the check goes green.
+
 ### 3.4 Supply-chain hygiene
 
 - **Every third-party action is pinned to a full commit SHA** (with the version in a comment). Tags can be moved by whoever controls the action's repo; the March 2025 `tj-actions/changed-files` compromise worked that way. Pinned SHAs can't change underneath you.
@@ -162,7 +179,7 @@ Runs every night (and on demand). It seeds a project with 60 encrypted secrets a
 - `docker compose config` validates the new compose file. `bash -n` passes on `install.sh`.
 - `actionlint` (with shellcheck) passes on all workflows.
 - gitleaks run locally over the full history: clean with the allowlist.
-- The new Docker smoke test and the Trivy, CodeQL and dependency-review jobs run on GitHub when this branch is pushed. See the PR checks.
+- On GitHub (PR #2): typecheck, unit, server, e2e and Playwright, gitleaks, CodeQL and the **image smoke test all passed on the first push**. Trivy failed with 12 CRITICAL CVEs (§3.3), which were fixed by upgrading. Dependency review failed until the repo's dependency graph was enabled (it's required by that action).
 
 ## 5. Before going live (operator checklist)
 
@@ -175,6 +192,8 @@ Runs every night (and on demand). It seeds a project with 60 encrypted secrets a
 ## 6. Likely interview questions
 
 **"Why not Kubernetes?"** 2k users is about 50 req/s, and one 2 vCPU box handles 4× that in the load test. Kubernetes would add operations work (networking, storage for Postgres, upgrades) to solve a problem I don't have. I documented the exact steps to scale out (§2.6) so the decision can be revisited with data.
+
+**"Did the new checks find anything real?"** Yes. On its first run, Trivy found 12 CRITICAL CVEs in the image we were shipping, including Tomcat authentication bypasses. I upgraded everything that had a fix, and documented with an expiry date the two that only Spring Boot 4 fixes, after confirming their code paths aren't used.
 
 **"What was the most important change?"** Backups. Every other failure is downtime, which you recover from. Losing the database of a secrets manager is permanent.
 

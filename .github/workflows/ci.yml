@@ -161,3 +161,5 @@ jobs:
           severity: CRITICAL
           ignore-unfixed: true
           exit-code: "1"
+          # Accepted findings, each with a reason and an expiry date.
+          trivyignores: .trivyignore
