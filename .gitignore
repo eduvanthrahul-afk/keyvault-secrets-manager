@@ -22,3 +22,4 @@ monitoring/metrics-token
 brag-output/
 deploy/backups/
 k6-summary.json
+.codebenders/
