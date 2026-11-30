@@ -4,9 +4,12 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import dev.keyvault.auth.TotpService;
+import dev.keyvault.common.BoundedPasswordHasher;
 import dev.keyvault.common.RateLimitedException;
 import dev.keyvault.common.RateLimiter;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.junit.jupiter.api.Test;
 
 class UnitTests {
@@ -31,5 +34,38 @@ class UnitTests {
         limiter.check(RateLimiter.Policy.LOGIN_ACCOUNT, "someone-else@example.com");
         limiter.reset(RateLimiter.Policy.LOGIN_ACCOUNT, "victim@example.com");
         limiter.check(RateLimiter.Policy.LOGIN_ACCOUNT, "victim@example.com");
+    }
+
+    @Test
+    void boundedHasherDelegatesAndReleasesPermits() {
+        PasswordEncoder plain = new PasswordEncoder() {
+            public String encode(CharSequence raw) { return "h:" + raw; }
+            public boolean matches(CharSequence raw, String enc) { return enc.equals("h:" + raw); }
+        };
+        BoundedPasswordHasher hasher = new BoundedPasswordHasher(plain, 2, 100);
+        assertThat(hasher.matches("pw", hasher.encode("pw"))).isTrue();
+        assertThat(hasher.matches("nope", hasher.encode("pw"))).isFalse();
+        assertThat(hasher.availablePermits()).isEqualTo(2);
+    }
+
+    @Test
+    void boundedHasherRejectsWhenSaturated() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        PasswordEncoder slow = new PasswordEncoder() {
+            public String encode(CharSequence raw) {
+                entered.countDown();
+                try { release.await(); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+                return "h";
+            }
+            public boolean matches(CharSequence raw, String enc) { return true; }
+        };
+        BoundedPasswordHasher hasher = new BoundedPasswordHasher(slow, 1, 50);
+        Thread busy = Thread.ofVirtual().start(() -> hasher.encode("a"));
+        entered.await();
+        assertThatThrownBy(() -> hasher.matches("b", "h")).isInstanceOf(RateLimitedException.class);
+        release.countDown();
+        busy.join();
+        assertThat(hasher.availablePermits()).isEqualTo(1);
     }
 }
