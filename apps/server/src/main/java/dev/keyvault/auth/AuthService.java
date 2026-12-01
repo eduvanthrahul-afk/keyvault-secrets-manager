@@ -7,6 +7,7 @@ import dev.keyvault.audit.AuditService.Actor;
 import dev.keyvault.audit.AuditService.Event;
 import dev.keyvault.auth.AuthDtos.*;
 import dev.keyvault.common.ApiException;
+import dev.keyvault.common.BoundedPasswordHasher;
 import dev.keyvault.common.ClientInfo;
 import dev.keyvault.common.Codec;
 import dev.keyvault.common.RateLimiter;
@@ -23,6 +24,7 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -43,8 +45,12 @@ public class AuthService {
     private final ServerCrypto serverCrypto;
     private final KeyVaultProperties props;
     private final dev.keyvault.common.KeyVaultMetrics metrics;
-    /** Server-side Argon2id over the already-stretched authKey (OWASP: m=12 MiB, t=3, p=1). */
-    private final Argon2PasswordEncoder hasher = new Argon2PasswordEncoder(16, 32, 1, 12288, 3);
+    /**
+     * Server-side Argon2id over the already-stretched authKey (OWASP: m=12 MiB, t=3, p=1), with a
+     * cap on concurrent hashes so a login spike cannot exhaust memory or CPU.
+     */
+    private final PasswordEncoder hasher = new BoundedPasswordHasher(
+            new Argon2PasswordEncoder(16, 32, 1, 12288, 3), BoundedPasswordHasher.defaultConcurrency(), 10_000);
     private final String dummyHash = hasher.encode(Codec.randomToken(32));
 
     private record Challenge(UUID userId, AtomicInteger attempts) {}

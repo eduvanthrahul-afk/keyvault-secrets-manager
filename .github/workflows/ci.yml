@@ -3,44 +3,91 @@ on:
   push:
     branches: [main, v2-redesign]
   pull_request:
+  # Release calls this workflow so a tag can only publish code that passes every check.
+  workflow_call:
 
 permissions:
   contents: read
 
+# A new push to the same PR/branch cancels the run it supersedes (never on main or tags).
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Actions are pinned to full commit SHAs (tags can be moved; SHAs cannot). Dependabot bumps them.
 jobs:
   typescript:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run typecheck
       - run: npm test
       - run: npm run build:web
       - run: npm run build:cli
+      # Hand the built bundles to the e2e job instead of rebuilding them there.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: builds
+          retention-days: 3
+          path: |
+            apps/server/src/main/resources/static
+            apps/cli/dist
 
   server:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with: { distribution: temurin, java-version: 21, cache: maven }
       - run: ./mvnw -B verify
         working-directory: apps/server
 
+  secrets-scan:
+    name: secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0 }
+      - name: Scan full history for committed secrets
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:v8.30.1 \
+            git /repo --config /repo/.gitleaks.toml --redact --no-banner
+
+  dependency-review:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      # Blocks PRs that add dependencies with known high/critical vulnerabilities.
+      - uses: actions/dependency-review-action@2031cfc080254a8a887f58cffee85186f0e49e48 # v4
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: on-failure
+
   e2e:
     name: end-to-end + browser tests
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     needs: [typescript, server]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with: { node-version: 22, cache: npm }
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with: { distribution: temurin, java-version: 21, cache: maven }
       - run: npm ci
-      - run: npm run build:web && npm run build:cli
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: builds, path: apps }
       # Plain-HTTP CI server: headless Chromium on Linux won't store Secure/__Host- cookies over
       # http://localhost, so CI uses a plain cookie. Production (HTTPS) keeps __Host- + Secure.
       - name: Start server (embedded PostgreSQL)
@@ -48,11 +95,21 @@ jobs:
         run: |
           chmod +x mvnw
           nohup ./mvnw -q -B spring-boot:test-run -Dspring-boot.run.arguments="--keyvault.app-origin=http://localhost:8080 --keyvault.session.secure-cookie=false --keyvault.session.cookie-name=kv_session" > server.log 2>&1 &
-          for i in $(seq 1 90); do curl -sf http://localhost:8080/actuator/health && break; sleep 2; done
+          for _ in $(seq 1 90); do curl -sf http://localhost:8080/actuator/health && exit 0; sleep 2; done
+          echo "server did not become healthy"; tail -100 server.log; exit 1
       - run: npm run e2e
-      - run: npx playwright install --with-deps chromium
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install --with-deps chromium
+      - if: steps.pw-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
       - run: npx playwright test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
           name: playwright-report
@@ -61,8 +118,48 @@ jobs:
             apps/server/server.log
 
   docker:
+    name: docker image (build, smoke test, CVE scan)
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     needs: [typescript, server]
     steps:
-      - uses: actions/checkout@v4
-      - run: docker build -t keyvault:ci .
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          load: true
+          tags: keyvault:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      # Run the image exactly as production does (real Postgres, read-only FS, rate limits on)
+      # and prove it boots, migrates, serves the UI and answers the API.
+      - name: Smoke test the image
+        run: |
+          docker network create kv
+          docker run -d --name db --network kv -e POSTGRES_DB=keyvault -e POSTGRES_USER=keyvault \
+            -e POSTGRES_PASSWORD=ci postgres:16-alpine
+          docker run -d --name app --network kv -p 8080:8080 --read-only --tmpfs /tmp \
+            -e DATABASE_URL=jdbc:postgresql://db:5432/keyvault -e DATABASE_USERNAME=keyvault \
+            -e DATABASE_PASSWORD=ci -e KEYVAULT_SERVER_KEY="$(openssl rand -base64 32)" \
+            -e KEYVAULT_APP_ORIGIN=http://localhost:8080 -e KEYVAULT_SECURE_COOKIE=false \
+            -e KEYVAULT_SESSION_COOKIENAME=kv_session keyvault:ci
+          for _ in $(seq 1 60); do curl -sf http://localhost:8080/actuator/health && break; sleep 2; done
+          curl -sf http://localhost:8080/actuator/health | grep -q '"UP"'
+          curl -sf http://localhost:8080/ | grep -qi '<!doctype html'
+          curl -sf -X POST http://localhost:8080/api/auth/prelogin -H 'Content-Type: application/json' \
+            -H 'X-KV-Request: 1' -d '{"email":"smoke@example.com"}' | grep -q '"salt"'
+          echo "image smoke test passed"
+      - name: Container logs
+        if: always()
+        run: docker logs app 2>&1 | tail -200 || true
+      # Fails on CRITICAL vulnerabilities that have a fix available (unfixable base-image CVEs
+      # would only create noise).
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: keyvault:ci
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          # Accepted findings, each with a reason and an expiry date.
+          trivyignores: .trivyignore

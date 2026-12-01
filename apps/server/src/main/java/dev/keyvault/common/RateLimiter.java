@@ -17,7 +17,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class RateLimiter {
     public enum Policy {
-        LOGIN_IP(20, Duration.ofMinutes(5)),
+        // Per-IP cap is generous because a whole office often shares one NAT address;
+        // LOGIN_ACCOUNT (below) is what stops password guessing against a single account.
+        LOGIN_IP(200, Duration.ofMinutes(5)),
         LOGIN_ACCOUNT(8, Duration.ofMinutes(15)),
         REGISTER_IP(5, Duration.ofHours(1)),
         MFA(6, Duration.ofMinutes(5)),

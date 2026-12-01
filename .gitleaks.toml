@@ -1,0 +1,14 @@
+# Secret scanning config for CI (gitleaks). Default rules, plus an allowlist for test fixtures:
+# fake Stripe-style keys used to exercise the leak-detection / insights features, and the
+# throwaway server keys for the dev and test profiles (they decode to "test-only..." / "dev-only...").
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Known fake fixtures in tests and dev profiles"
+paths = [
+  '''apps/server/src/test/resources/application-(dev|test)\.yml''',
+  '''packages/crypto/test/.*\.test\.ts''',
+  '''tests/ui/.*\.spec\.ts''',
+  '''scripts/e2e\.ts''',
+]

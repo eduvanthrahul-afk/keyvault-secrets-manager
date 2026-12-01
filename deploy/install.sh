@@ -28,6 +28,7 @@ DIR="${KEYVAULT_DIR:-$HOME/keyvault}"
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 info() { printf '  \033[36m›\033[0m %s\n' "$*"; }
+warn() { printf '  \033[33m!\033[0m %s\n' "$*" >&2; }
 fail() { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
 # Prompts read from the terminal even when the script itself is piped in via curl | bash.
@@ -75,6 +76,12 @@ cd "$DIR"
 info "Installing into $DIR"
 curl -fsSL "$ASSETS/docker-compose.yml" -o docker-compose.yml
 curl -fsSL "$ASSETS/Caddyfile" -o Caddyfile
+# The backup container writes as uid 999 (postgres); keep dumps private to it.
+mkdir -p backups
+if ! chown 999:999 backups 2>/dev/null && ! sudo -n chown 999:999 backups 2>/dev/null; then
+  warn "Could not chown $DIR/backups to 999:999; run: sudo chown 999:999 $DIR/backups"
+fi
+chmod 700 backups 2>/dev/null || true
 
 # ---- 3. configuration (only on first install) -----------------------------------
 if [[ -f .env ]]; then
@@ -144,7 +151,7 @@ for _ in $(seq 1 60); do
     echo
     echo "  Logs:     cd $DIR && ${DOCKER[*]} compose logs -f app"
     echo "  Upgrade:  re-run this installer"
-    echo "  Backup:   $DIR/.env and: ${DOCKER[*]} compose exec db pg_dump -U keyvault keyvault > backup.sql"
+    echo "  Backups:  daily dumps in $DIR/backups (copy them, and $DIR/.env, off this server)"
     exit 0
   fi
   sleep 3

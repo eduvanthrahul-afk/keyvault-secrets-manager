@@ -21,7 +21,7 @@
     "load:k6": "k6 run scripts/load/k6.js"
   },
   "devDependencies": {
-    "@playwright/test": "^1.48.2",
-    "esbuild": "0.24.0"
+    "@playwright/test": "^1.55.1",
+    "esbuild": "0.28.2"
   }
 }

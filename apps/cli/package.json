@@ -15,8 +15,8 @@
   "devDependencies": {
     "@keyvault/crypto": "2.0.0",
     "@types/node": "22.9.0",
-    "esbuild": "0.24.0",
+    "esbuild": "0.28.2",
     "typescript": "5.9.3",
-    "vitest": "3.2.4"
+    "vitest": "3.2.7"
   }
 }

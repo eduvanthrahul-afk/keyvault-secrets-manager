@@ -131,7 +131,8 @@ The installer asks for your domain, generates the database password and server k
 
 - **Non-interactive:** `curl -fsSL …/install.sh | KEYVAULT_DOMAIN=vault.example.com bash`
 - **Upgrade:** run the same command again. Your `.env` (and keys) are kept.
-- **Back up** `~/keyvault/.env` and the database: `docker compose exec db pg_dump -U keyvault keyvault > backup.sql`
+- **Backups:** a `backup` container dumps the database daily into `~/keyvault/backups` (7 daily, 4 weekly, 6 monthly kept). Copy that folder and `~/keyvault/.env` off the server. Restore: `gunzip -c backups/last/keyvault-latest.sql.gz | docker compose exec -T db psql -U keyvault keyvault`
+- **Sizing:** the defaults fit one 2 vCPU / 4 GB server, which comfortably handles 1–2k active users. On a bigger machine raise `APP_MEM`, `DB_MEM` and `PG_SHARED_BUFFERS` in `.env`. See [docs/CI_AND_SCALING_CHANGES.md](docs/CI_AND_SCALING_CHANGES.md).
 - **Docker image only:** `ghcr.io/eduvanthrahul-afk/keyvault-secrets-manager:latest` (amd64 and arm64)
 
 **CLI:** `npm install -g https://github.com/eduvanthrahul-afk/keyvault-secrets-manager/releases/latest/download/keyvault-cli.tgz`

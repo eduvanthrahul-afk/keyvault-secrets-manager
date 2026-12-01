@@ -1,0 +1,41 @@
+name: Load test
+# Nightly performance check: seeds a project and runs scripts/load/k6.js (150 req/s of CI token
+# fetches + 50 req/s of developers listing secrets, i.e. several times what 2k active users make).
+# Fails if p95 latency or the error rate breach the thresholds in k6.js, so slowdowns surface
+# the day they land instead of in production. Run on demand from the Actions tab too.
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  k6:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with: { distribution: temurin, java-version: 21, cache: maven }
+      - run: npm ci
+      - name: Start server
+        working-directory: apps/server
+        run: |
+          chmod +x mvnw
+          nohup ./mvnw -q -B spring-boot:test-run -Dspring-boot.run.arguments="--keyvault.app-origin=http://localhost:8080 --keyvault.session.secure-cookie=false --keyvault.session.cookie-name=kv_session" > server.log 2>&1 &
+          for _ in $(seq 1 90); do curl -sf http://localhost:8080/actuator/health && exit 0; sleep 2; done
+          echo "server did not become healthy"; tail -100 server.log; exit 1
+      - run: npm run load:seed
+      - uses: grafana/setup-k6-action@c47136d33d365efbeb9ae7266908b5dcf98cdece # v1
+      - run: k6 run --summary-export=k6-summary.json scripts/load/k6.js
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: load-test-results
+          path: |
+            k6-summary.json
+            apps/server/server.log

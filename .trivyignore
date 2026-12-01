@@ -1,0 +1,8 @@
+# Accepted CRITICAL findings. Each entry needs a reason and a review date.
+#
+# spring-webmvc 6.2.x: the only fixed release is Spring Framework 7.0.9 (= Spring Boot 4, a major
+# migration). Neither affected feature is used by KeyVault: the API returns JSON only, with no
+# XsltView and no view-rendered Server-Sent Events (grep for XsltView / SseEmitter finds nothing).
+# Review by 2027-03-01 or when migrating to Spring Boot 4, whichever is first.
+CVE-2026-47884 exp:2027-03-01
+CVE-2026-47890 exp:2027-03-01
