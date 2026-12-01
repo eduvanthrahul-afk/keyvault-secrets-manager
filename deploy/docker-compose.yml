@@ -89,7 +89,7 @@ services:
   # Restore: gunzip -c backups/last/keyvault-latest.sql.gz | docker compose exec -T db psql -U keyvault keyvault
   # Also keep .env safe: KEYVAULT_SERVER_KEY encrypts 2FA seeds, so a restore without it breaks 2FA.
   backup:
-    image: prodrigestivill/postgres-backup-local:16
+    image: prodrigestivill/postgres-backup-local:18
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }
