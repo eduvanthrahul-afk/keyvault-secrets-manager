@@ -72,7 +72,7 @@ services:
 
   # Automatic HTTPS (Let's Encrypt). Needs ports 80 and 443 open and DNS pointing here.
   caddy:
-    image: caddy:2.8-alpine
+    image: caddy:2.11-alpine
     profiles: [https]
     restart: unless-stopped
     depends_on: [app]
