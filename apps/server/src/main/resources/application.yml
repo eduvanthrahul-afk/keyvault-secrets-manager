@@ -61,7 +61,8 @@ management:
         http.server.requests: true
 
 keyvault:
-  app-origin: ${KEYVAULT_APP_ORIGIN:http://localhost:8080}
+  # Falls back to Render's public URL, so a Render deploy needs no extra setting.
+  app-origin: ${KEYVAULT_APP_ORIGIN:${RENDER_EXTERNAL_URL:http://localhost:8080}}
   server-key: ${KEYVAULT_SERVER_KEY:}
   registration-enabled: ${KEYVAULT_REGISTRATION_ENABLED:true}
   # Bearer token for GET /actuator/prometheus. Empty = metrics endpoint locked.
