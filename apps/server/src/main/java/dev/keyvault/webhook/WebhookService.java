@@ -1,7 +1,8 @@
 package dev.keyvault.webhook;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 import dev.keyvault.common.ApiException;
 import dev.keyvault.common.Codec;
 import dev.keyvault.common.Rows;
@@ -55,7 +56,7 @@ public class WebhookService {
     private final TransactionTemplate tx;
     private final boolean allowHttp;
     private final boolean allowPrivate;
-    private final ObjectMapper json = new ObjectMapper().findAndRegisterModules();
+    private final ObjectMapper json = JsonMapper.builder().build();
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
             .followRedirects(HttpClient.Redirect.NEVER) // a redirect could point at an internal address
@@ -314,7 +315,7 @@ public class WebhookService {
     private String toJson(Object o) {
         try {
             return json.writeValueAsString(o);
-        } catch (JsonProcessingException e) {
+        } catch (JacksonException e) {
             throw new IllegalStateException(e);
         }
     }
