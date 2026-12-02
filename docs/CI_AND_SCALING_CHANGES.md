@@ -2,6 +2,8 @@
 
 This document explains what changed in the `ci-and-scaling` branch, **why** each change was made, and the trade-offs behind it. It is written so I can walk an interviewer through the reasoning, not just the diff.
 
+> **Update (December 2026):** later dependency upgrades (PR #16) moved the stack to Spring Boot 4 and Postgres 18. The Postgres 16 backup image and the Tomcat 10.1 override described below were replaced: backups now use `postgres-backup-local:18`, and Spring Boot 4 manages Tomcat 11 itself.
+
 **Goal:** deploy KeyVault (a zero-knowledge secrets manager: Spring Boot 3 on Java 21, PostgreSQL, React and a Node CLI) for 1–2k active users. The CI pipeline should make sure that what ships is tested, scanned and actually boots.
 
 **Headline decision:** stay on **one server** (2 vCPU / 4 GB, app and Postgres on the same host) instead of reaching for Kubernetes or several instances. At this scale, the problems are bad defaults and missing operations basics, not raw capacity. Fixing those is cheaper, simpler and more reliable than spreading the app across machines.

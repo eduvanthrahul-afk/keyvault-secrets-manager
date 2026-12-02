@@ -2,7 +2,7 @@
 # One image = API + web UI (same origin, no CORS). ~200 MB, runs as non-root.
 
 # ---- 1. build the web app -------------------------------------------------
-FROM node:25-alpine AS web
+FROM node:24-alpine AS web
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages/crypto/package.json packages/crypto/
