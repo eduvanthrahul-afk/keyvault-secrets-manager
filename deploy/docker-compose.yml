@@ -16,13 +16,13 @@ x-logging: &logging
 
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: keyvault
       POSTGRES_USER: keyvault
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env}
-    volumes: [pgdata:/var/lib/postgresql/data]
+    volumes: [pgdata:/var/lib/postgresql]
     # Postgres defaults assume a tiny machine (128 MB shared_buffers). ~25% of its 1.5 GB limit.
     command:
       - postgres

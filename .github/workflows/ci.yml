@@ -138,7 +138,7 @@ jobs:
         run: |
           docker network create kv
           docker run -d --name db --network kv -e POSTGRES_DB=keyvault -e POSTGRES_USER=keyvault \
-            -e POSTGRES_PASSWORD=ci postgres:16-alpine
+            -e POSTGRES_PASSWORD=ci postgres:18-alpine
           docker run -d --name app --network kv -p 8080:8080 --read-only --tmpfs /tmp \
             -e DATABASE_URL=jdbc:postgresql://db:5432/keyvault -e DATABASE_USERNAME=keyvault \
             -e DATABASE_PASSWORD=ci -e KEYVAULT_SERVER_KEY="$(openssl rand -base64 32)" \
