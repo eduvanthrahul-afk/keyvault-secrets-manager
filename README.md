@@ -7,8 +7,8 @@ Your server stores ciphertext. Nothing else.
 
 [![CI](https://github.com/eduvanthrahul-afk/keyvault-secrets-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/eduvanthrahul-afk/keyvault-secrets-manager/actions/workflows/ci.yml)
 ![Java 21](https://img.shields.io/badge/Java-21-ED8B00?logo=openjdk&logoColor=white)
-![Spring Boot 3.5](https://img.shields.io/badge/Spring_Boot-3.5-6DB33F?logo=springboot&logoColor=white)
-![React 18](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
+![Spring Boot 4](https://img.shields.io/badge/Spring_Boot-4-6DB33F?logo=springboot&logoColor=white)
+![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
@@ -85,8 +85,8 @@ Read the full threat model, including the honest limitations, in **[docs/SECURIT
 
 | | |
 |---|---|
-| **Backend** | Java 21, Spring Boot 3.5, Spring Security, PostgreSQL, Flyway, JdbcClient (explicit SQL), Bucket4j, Caffeine, Micrometer/Prometheus |
-| **Frontend** | React 18, TypeScript, Vite, TanStack Query, Geist |
+| **Backend** | Java 21+, Spring Boot 4, Spring Security, PostgreSQL 18, Flyway, JdbcClient (explicit SQL), Bucket4j, Caffeine, Micrometer/Prometheus |
+| **Frontend** | React 19, TypeScript 7, Vite 8, TanStack Query, Geist |
 | **Crypto** | One shared TypeScript package used by both the web app and the CLI |
 | **CLI** | Node.js, no runtime dependencies beyond the crypto package |
 | **Testing** | Vitest, JUnit with embedded PostgreSQL, Playwright, k6 |
@@ -94,7 +94,7 @@ Read the full threat model, including the honest limitations, in **[docs/SECURIT
 
 ## Quick start
 
-Requirements: **Java 21** and **Node 20+**. PostgreSQL is optional locally: the dev server starts an embedded instance.
+Requirements: **Java 21+** and **Node 22.12+** (24 LTS recommended). PostgreSQL is optional locally: the dev server starts an embedded instance.
 
 ```bash
 git clone https://github.com/eduvanthrahul-afk/keyvault-secrets-manager.git
