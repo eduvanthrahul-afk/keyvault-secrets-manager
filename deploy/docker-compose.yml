@@ -16,13 +16,13 @@ x-logging: &logging
 
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:18-alpine
     restart: unless-stopped
     environment:
       POSTGRES_DB: keyvault
       POSTGRES_USER: keyvault
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env}
-    volumes: [pgdata:/var/lib/postgresql/data]
+    volumes: [pgdata:/var/lib/postgresql]
     # Postgres defaults assume a tiny machine (128 MB shared_buffers). ~25% of its 1.5 GB limit.
     command:
       - postgres
@@ -72,7 +72,7 @@ services:
 
   # Automatic HTTPS (Let's Encrypt). Needs ports 80 and 443 open and DNS pointing here.
   caddy:
-    image: caddy:2.8-alpine
+    image: caddy:2.11-alpine
     profiles: [https]
     restart: unless-stopped
     depends_on: [app]
@@ -89,7 +89,7 @@ services:
   # Restore: gunzip -c backups/last/keyvault-latest.sql.gz | docker compose exec -T db psql -U keyvault keyvault
   # Also keep .env safe: KEYVAULT_SERVER_KEY encrypts 2FA seeds, so a restore without it breaks 2FA.
   backup:
-    image: prodrigestivill/postgres-backup-local:16
+    image: prodrigestivill/postgres-backup-local:18
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }

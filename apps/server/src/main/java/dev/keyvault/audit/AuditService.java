@@ -1,9 +1,10 @@
 package dev.keyvault.audit;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 import dev.keyvault.common.ClientInfo;
 import dev.keyvault.common.Codec;
 import dev.keyvault.common.Rows;
@@ -36,7 +37,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class AuditService {
     public static final String GENESIS = "0".repeat(64);
-    private static final ObjectMapper CANONICAL = new ObjectMapper().configure(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS, true);
+    private static final ObjectMapper CANONICAL = JsonMapper.builder().enable(SerializationFeature.ORDER_MAP_ENTRIES_BY_KEYS).build();
 
     private final JdbcClient db;
     private final TransactionTemplate tx;
@@ -206,7 +207,7 @@ public class AuditService {
     private static String canonicalJson(Map<String, ?> details) {
         try {
             return CANONICAL.writeValueAsString(details == null ? Map.of() : new TreeMap<>(details));
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException(ex);
         }
     }
@@ -214,7 +215,7 @@ public class AuditService {
     private static Map<String, Object> parse(String json) {
         try {
             return CANONICAL.readValue(json, new TypeReference<>() {});
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             return Map.of();
         }
     }

@@ -3,7 +3,7 @@
 // another (for example swap a PROD secret into DEV) without decryption failing.
 
 import { xchacha20poly1305 } from '@noble/ciphers/chacha';
-import { x25519 } from '@noble/curves/ed25519';
+import { x25519 } from '@noble/curves/ed25519.js';
 import { hkdf } from '@noble/hashes/hkdf';
 import { hmac } from '@noble/hashes/hmac';
 import { sha256 } from '@noble/hashes/sha2';
@@ -68,7 +68,7 @@ export interface X25519KeyPair {
 }
 
 export function generateKeyPair(): X25519KeyPair {
-  const privateKey = x25519.utils.randomPrivateKey();
+  const privateKey = x25519.utils.randomSecretKey();
   return { privateKey, publicKey: x25519.getPublicKey(privateKey) };
 }
 

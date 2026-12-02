@@ -2,7 +2,7 @@
 # One image = API + web UI (same origin, no CORS). ~200 MB, runs as non-root.
 
 # ---- 1. build the web app -------------------------------------------------
-FROM node:22-alpine AS web
+FROM node:25-alpine AS web
 WORKDIR /src
 COPY package.json package-lock.json ./
 COPY packages/crypto/package.json packages/crypto/
@@ -14,7 +14,7 @@ COPY apps/web apps/web
 RUN mkdir -p apps/server/src/main/resources && npm run build -w @keyvault/web
 
 # ---- 2. build the server jar ----------------------------------------------
-FROM eclipse-temurin:21-jdk-alpine AS server
+FROM eclipse-temurin:25-jdk-alpine AS server
 WORKDIR /src
 COPY apps/server/.mvn .mvn
 COPY apps/server/mvnw apps/server/pom.xml ./
@@ -24,7 +24,7 @@ COPY --from=web /src/apps/server/src/main/resources/static src/main/resources/st
 RUN ./mvnw -q -B -DskipTests package && cp target/keyvault-server-*.jar /app.jar
 
 # ---- 3. runtime ------------------------------------------------------------
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 RUN addgroup -S keyvault && adduser -S keyvault -G keyvault
 USER keyvault
 WORKDIR /app
