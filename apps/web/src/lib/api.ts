@@ -115,8 +115,9 @@ export interface ChangeRequestView {
   createdAt: string; closedAt: string | null; itemCount: number;
   items: { op: ChangeOp; secretId: string; expectedVersion: number | null; nameCiphertext: string | null; valueCiphertext: string | null; commentCiphertext: string | null }[];
 }
+export type WebhookFormat = 'json' | 'slack';
 export interface WebhookView {
-  id: string; environmentId: string | null; url: string; events: string[]; enabled: boolean; createdAt: string;
+  id: string; environmentId: string | null; url: string; format: WebhookFormat; events: string[]; enabled: boolean; createdAt: string;
   consecutiveFailures: number; lastStatus: string | null; lastDeliveryAt: string | null;
 }
 export interface DeliveryView {
@@ -197,8 +198,8 @@ export const api = {
   },
   webhooks: {
     list: (projectId: string) => get<{ webhooks: WebhookView[]; events: string[] }>(`/api/projects/${projectId}/webhooks`),
-    create: (projectId: string, url: string, events: string[], environmentId: string | null) =>
-      post<{ webhook: WebhookView; signingSecret: string }>(`/api/projects/${projectId}/webhooks`, { url, events, environmentId }),
+    create: (projectId: string, url: string, events: string[], environmentId: string | null, format: WebhookFormat) =>
+      post<{ webhook: WebhookView; signingSecret: string }>(`/api/projects/${projectId}/webhooks`, { url, events, environmentId, format }),
     toggle: (projectId: string, id: string, enabled: boolean) => patch<WebhookView[]>(`/api/projects/${projectId}/webhooks/${id}`, { enabled }),
     remove: (projectId: string, id: string) => del<void>(`/api/projects/${projectId}/webhooks/${id}`),
     ping: (projectId: string, id: string) => post<DeliveryView>(`/api/projects/${projectId}/webhooks/${id}/ping`),
