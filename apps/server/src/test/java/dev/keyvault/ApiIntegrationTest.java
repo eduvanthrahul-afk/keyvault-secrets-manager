@@ -563,8 +563,48 @@ class ApiIntegrationTest {
     }
 
     @Test
+    void slackWebhooksGetReadableMessagesWithoutSecretMaterial() throws Exception {
+        var received = new java.util.concurrent.LinkedBlockingQueue<String>();
+        var server = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/services/T0/B0/x", ex -> {
+            received.add(new String(ex.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            ex.sendResponseHeaders(200, -1);
+            ex.close();
+        });
+        server.start();
+        try {
+            Account a = register("slack");
+            Project p = createProject(a);
+            String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/services/T0/B0/x";
+            JsonNode created = call(post("/api/projects/" + p.id() + "/webhooks"), a,
+                    Map.of("url", url, "format", "slack", "events", List.of("secret.created")), 200);
+            assertThat(created.at("/webhook/format").asText()).isEqualTo("slack");
+            String webhookId = created.at("/webhook/id").asText();
+
+            assertThat(call(post("/api/projects/" + p.id() + "/webhooks/" + webhookId + "/ping"), a, null, 200).get("status").asText())
+                    .isEqualTo("SUCCEEDED");
+            JsonNode ping = json.readTree(received.poll(5, java.util.concurrent.TimeUnit.SECONDS));
+            assertThat(ping.get("text").asText()).contains("Payments").contains("connected");
+            assertThat(ping.get("blocks")).hasSize(2);
+
+            String env = p.envIds().get(0);
+            Map<String, Object> s = secret(uuid());
+            call(post("/api/environments/" + env + "/secrets"), a, Map.of("secrets", List.of(s)), 200);
+            String body = received.poll(10, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(body).isNotNull();
+            JsonNode msg = json.readTree(body);
+            assertThat(msg.get("text").asText()).contains("Payments").contains("development").contains("added 1 secret");
+            assertThat(msg.at("/blocks/1/elements/0/text").asText()).contains("/app/p/" + p.id() + "/secrets");
+            // metadata only: no ciphertext, no name index, not even the secret's id
+            assertThat(body).doesNotContain("kv1.").doesNotContain((String) s.get("nameIndex")).doesNotContain((String) s.get("id"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void webhookUrlsAreCheckedForSsrf() {
-        var strict = new dev.keyvault.webhook.WebhookService(null, null, new org.springframework.jdbc.support.JdbcTransactionManager(), false, false) {
+        var strict = new dev.keyvault.webhook.WebhookService(null, null, new org.springframework.jdbc.support.JdbcTransactionManager(), false, false, "") {
             void check(String u) { this.validateUrl(u, true); }
         };
         for (String bad : List.of("http://example.com/x", "https://127.0.0.1/x", "https://10.0.0.5/x", "https://169.254.169.254/latest/meta-data",

@@ -68,4 +68,13 @@ class UnitTests {
         busy.join();
         assertThat(hasher.availablePermits()).isEqualTo(1);
     }
+
+    @Test
+    void slackMessagesEscapeMentionsAndDetectSlackUrls() {
+        assertThat(dev.keyvault.webhook.SlackTestAccess.esc("<!channel> & <https://evil|click>"))
+                .isEqualTo("&lt;!channel&gt; &amp; &lt;https://evil|click&gt;");
+        assertThat(dev.keyvault.webhook.SlackTestAccess.isSlackUrl("https://hooks.slack.com/services/T0/B0/x")).isTrue();
+        assertThat(dev.keyvault.webhook.SlackTestAccess.isSlackUrl("https://hooks.slack.com.evil.example/services/x")).isFalse();
+        assertThat(dev.keyvault.webhook.SlackTestAccess.isSlackUrl("https://example.com/hooks.slack.com")).isFalse();
+    }
 }

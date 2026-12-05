@@ -41,6 +41,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  *     sends them outside any transaction, and records the outcome with exponential backoff.
  * Requests are signed Stripe-style: X-KeyVault-Signature: t=&lt;unix&gt;,v1=hex(HMAC-SHA256(secret, t.body)).
  * Payloads never contain secret names or values; KeyVault couldn't include them if it wanted to.
+ * A webhook in the "slack" format gets the same event rendered as a Slack message instead (see SlackMessage).
  */
 @Service
 public class WebhookService {
@@ -50,12 +51,14 @@ public class WebhookService {
             "environment.key_rotated", "change_request.opened", "change_request.applied", "change_request.rejected");
     private static final int MAX_ATTEMPTS = 8;
     private static final String AAD = "webhook-secret";
+    public static final List<String> FORMATS = List.of("json", "slack");
 
     private final JdbcClient db;
     private final ServerCrypto crypto;
     private final TransactionTemplate tx;
     private final boolean allowHttp;
     private final boolean allowPrivate;
+    private final String appOrigin;
     private final ObjectMapper json = JsonMapper.builder().build();
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(5))
@@ -64,17 +67,19 @@ public class WebhookService {
 
     public WebhookService(JdbcClient db, ServerCrypto crypto, PlatformTransactionManager txm,
                           @Value("${keyvault.webhooks.allow-http:false}") boolean allowHttp,
-                          @Value("${keyvault.webhooks.allow-private-networks:false}") boolean allowPrivate) {
+                          @Value("${keyvault.webhooks.allow-private-networks:false}") boolean allowPrivate,
+                          @Value("${keyvault.app-origin:}") String appOrigin) {
         this.db = db;
         this.crypto = crypto;
         this.tx = new TransactionTemplate(txm);
         this.allowHttp = allowHttp;
         this.allowPrivate = allowPrivate;
+        this.appOrigin = appOrigin;
     }
 
     // ------------------------------------------------------------- management
 
-    public record WebhookView(UUID id, UUID environmentId, String url, List<String> events, boolean enabled,
+    public record WebhookView(UUID id, UUID environmentId, String url, String format, List<String> events, boolean enabled,
                               Instant createdAt, int consecutiveFailures, String lastStatus, Instant lastDeliveryAt) {}
 
     public record Created(WebhookView webhook, String signingSecret) {}
@@ -89,14 +94,17 @@ public class WebhookService {
                 WHERE w.project_id = ? ORDER BY w.created_at
                 """)
                 .param(projectId)
-                .query((rs, i) -> new WebhookView(Rows.uuid(rs, "id"), Rows.uuid(rs, "environment_id"), rs.getString("url"),
+                .query((rs, i) -> new WebhookView(Rows.uuid(rs, "id"), Rows.uuid(rs, "environment_id"), rs.getString("url"), rs.getString("format"),
                         List.of(rs.getString("events").split(",")), rs.getBoolean("enabled"), Rows.instant(rs, "created_at"),
                         rs.getInt("consecutive_failures"), rs.getString("last_status"), Rows.instant(rs, "last_at")))
                 .list();
     }
 
-    public Created create(UUID projectId, UUID environmentId, String url, List<String> events, UUID createdBy) {
+    /** format: "json", "slack", or null to pick Slack for hooks.slack.com URLs and JSON otherwise. */
+    public Created create(UUID projectId, UUID environmentId, String url, String format, List<String> events, UUID createdBy) {
         validateUrl(url, true);
+        if (format == null || format.isBlank()) format = SlackMessage.isSlackUrl(url) ? "slack" : "json";
+        if (!FORMATS.contains(format)) throw ApiException.badRequest("Unknown format: " + format);
         for (String e : events) {
             if (!e.equals("*") && !EVENTS.contains(e)) throw ApiException.badRequest("Unknown event: " + e);
         }
@@ -105,8 +113,8 @@ public class WebhookService {
         if (count >= 10) throw ApiException.badRequest("A project can have at most 10 webhooks");
         String secret = "whsec_" + Codec.randomToken(32);
         UUID id = UUID.randomUUID();
-        db.sql("INSERT INTO webhooks (id, project_id, environment_id, url, secret_enc, events, created_by, created_at) VALUES (?,?,?,?,?,?,?,?)")
-                .params(id, projectId, environmentId, url.trim(), crypto.encrypt(secret.getBytes(StandardCharsets.UTF_8), AAD + ":" + id),
+        db.sql("INSERT INTO webhooks (id, project_id, environment_id, url, format, secret_enc, events, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)")
+                .params(id, projectId, environmentId, url.trim(), format, crypto.encrypt(secret.getBytes(StandardCharsets.UTF_8), AAD + ":" + id),
                         String.join(",", events), createdBy, Rows.now())
                 .update();
         WebhookView view = list(projectId).stream().filter(w -> w.id().equals(id)).findFirst().orElseThrow();
@@ -207,13 +215,19 @@ public class WebhookService {
     }
 
     void deliver(UUID deliveryId) {
-        record Row(UUID webhookId, String url, String secretEnc, String event, String payload, int attempts, boolean enabled) {}
+        record Row(UUID webhookId, String url, String format, String secretEnc, String event, String payload, int attempts,
+                   boolean enabled, String project, String environment) {}
         Row r = db.sql("""
-                SELECT d.webhook_id, w.url, w.secret_enc, d.event, d.payload, d.attempts, w.enabled
-                FROM webhook_deliveries d JOIN webhooks w ON w.id = d.webhook_id WHERE d.id = ?
+                SELECT d.webhook_id, w.url, w.format, w.secret_enc, d.event, d.payload, d.attempts, w.enabled,
+                       p.name AS project_name, e.name AS env_name
+                FROM webhook_deliveries d JOIN webhooks w ON w.id = d.webhook_id
+                LEFT JOIN projects p ON p.id = w.project_id
+                LEFT JOIN environments e ON e.id = CAST(CAST(d.payload AS jsonb) ->> 'environmentId' AS UUID)
+                WHERE d.id = ?
                 """).param(deliveryId)
-                .query((rs, i) -> new Row(Rows.uuid(rs, "webhook_id"), rs.getString("url"), rs.getString("secret_enc"),
-                        rs.getString("event"), rs.getString("payload"), rs.getInt("attempts"), rs.getBoolean("enabled")))
+                .query((rs, i) -> new Row(Rows.uuid(rs, "webhook_id"), rs.getString("url"), rs.getString("format"), rs.getString("secret_enc"),
+                        rs.getString("event"), rs.getString("payload"), rs.getInt("attempts"), rs.getBoolean("enabled"),
+                        rs.getString("project_name"), rs.getString("env_name")))
                 .optional().orElse(null);
         if (r == null) return;
         int attempt = r.attempts() + 1;
@@ -222,6 +236,9 @@ public class WebhookService {
         try {
             validateUrl(r.url(), false); // re-check at send time: DNS may have changed since creation
             String secret = new String(crypto.decrypt(r.secretEnc(), AAD + ":" + r.webhookId()), StandardCharsets.UTF_8);
+            String body = "slack".equals(r.format())
+                    ? toJson(SlackMessage.render(json.readTree(r.payload()), r.project(), r.environment(), appOrigin))
+                    : r.payload();
             long t = Instant.now().getEpochSecond();
             HttpRequest req = HttpRequest.newBuilder(URI.create(r.url()))
                     .timeout(Duration.ofSeconds(10))
@@ -229,8 +246,8 @@ public class WebhookService {
                     .header("User-Agent", "KeyVault-Webhooks/2.1")
                     .header("X-KeyVault-Event", r.event())
                     .header("X-KeyVault-Delivery", deliveryId.toString())
-                    .header("X-KeyVault-Signature", "t=" + t + ",v1=" + sign(secret, t, r.payload()))
-                    .POST(HttpRequest.BodyPublishers.ofString(r.payload()))
+                    .header("X-KeyVault-Signature", "t=" + t + ",v1=" + sign(secret, t, body))
+                    .POST(HttpRequest.BodyPublishers.ofString(body))
                     .build();
             HttpResponse<Void> res = http.send(req, HttpResponse.BodyHandlers.discarding());
             code = res.statusCode();

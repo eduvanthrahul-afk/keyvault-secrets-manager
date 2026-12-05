@@ -38,6 +38,7 @@ public class WebhookController {
     public record CreateWebhookRequest(
             @NotBlank @Size(max = 2048) String url,
             @Pattern(regexp = Validation.UUID) String environmentId,
+            @Pattern(regexp = "json|slack") String format,
             @NotNull @Size(min = 1, max = 10) List<@NotBlank String> events) {}
 
     public record ToggleRequest(boolean enabled) {}
@@ -49,7 +50,7 @@ public class WebhookController {
     @GetMapping
     public Map<String, Object> list(@PathVariable UUID projectId) {
         admin(projectId);
-        return Map.of("webhooks", webhooks.list(projectId), "events", WebhookService.EVENTS);
+        return Map.of("webhooks", webhooks.list(projectId), "events", WebhookService.EVENTS, "formats", WebhookService.FORMATS);
     }
 
     @PostMapping
@@ -59,9 +60,9 @@ public class WebhookController {
         var p = Principals.user();
         UUID envId = req.environmentId() == null ? null : UUID.fromString(req.environmentId());
         if (envId != null) access.requireEnv(envId, p.userId(), Role.ADMIN, false);
-        Created c = webhooks.create(projectId, envId, req.url(), req.events(), p.userId());
+        Created c = webhooks.create(projectId, envId, req.url(), req.format(), req.events(), p.userId());
         audit.record(Event.of(Actor.user(p.userId(), p.email()), projectId, "webhook.created").target("webhook", c.webhook().id())
-                .details(Map.of("url", c.webhook().url(), "events", req.events())));
+                .details(Map.of("url", c.webhook().url(), "format", c.webhook().format(), "events", req.events())));
         return c;
     }
 

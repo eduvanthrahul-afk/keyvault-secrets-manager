@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Button, CopyButton, Field, Icon, Modal, Spinner, errorMessage, timeAgo, useToast } from '../components/ui';
-import { api, type WebhookView } from '../lib/api';
+import { api, type WebhookFormat, type WebhookView } from '../lib/api';
 import { useProject } from './Project';
 
 const VERIFY_SNIPPET = `import crypto from 'node:crypto';
@@ -14,6 +14,14 @@ function verify(rawBody, header, secret) {
   return crypto.timingSafeEqual(Buffer.from(v1), Buffer.from(expected));
 }`;
 
+const SLACK_DEFAULT_EVENTS = ['secret.created', 'secret.updated', 'secret.deleted', 'environment.key_rotated', 'change_request.opened'];
+const JSON_DEFAULT_EVENTS = ['secret.created', 'secret.updated', 'secret.deleted', 'environment.key_rotated'];
+
+const isSlackUrl = (u: string) => { try { return new URL(u.trim()).hostname === 'hooks.slack.com'; } catch { return false; } };
+
+/** A Slack webhook URL is a credential (anyone holding it can post to the channel), so only show its host. */
+const displayUrl = (w: WebhookView) => (w.format === 'slack' && isSlackUrl(w.url) ? 'hooks.slack.com/services/••••••' : w.url);
+
 export function Webhooks() {
   const { project } = useProject();
   const toast = useToast();
@@ -22,19 +30,34 @@ export function Webhooks() {
   const [creating, setCreating] = useState(false);
   const [url, setUrl] = useState('');
   const [envId, setEnvId] = useState('');
-  const [events, setEvents] = useState<Set<string>>(new Set(['secret.created', 'secret.updated', 'secret.deleted', 'environment.key_rotated']));
+  const [format, setFormat] = useState<WebhookFormat>('slack');
+  const [events, setEvents] = useState<Set<string>>(new Set(SLACK_DEFAULT_EVENTS));
   const [secret, setSecret] = useState<string | null>(null);
   const [inspect, setInspect] = useState<WebhookView | null>(null);
   const invalidate = () => qc.invalidateQueries({ queryKey: ['webhooks', project.id] });
 
+  const pickFormat = (f: WebhookFormat) => { setFormat(f); setEvents(new Set(f === 'slack' ? SLACK_DEFAULT_EVENTS : JSON_DEFAULT_EVENTS)); };
+  const onUrl = (v: string) => { setUrl(v); if (isSlackUrl(v) && format !== 'slack') pickFormat('slack'); };
+  const slackUrlLooksWrong = format === 'slack' && url.trim() !== '' && !isSlackUrl(url);
+
   const create = useMutation({
-    mutationFn: () => api.webhooks.create(project.id, url.trim(), [...events], envId || null),
-    onSuccess: (r) => { setSecret(r.signingSecret); setCreating(false); setUrl(''); invalidate(); },
+    mutationFn: () => api.webhooks.create(project.id, url.trim(), [...events], envId || null, format),
+    onSuccess: (r) => {
+      setCreating(false); setUrl(''); invalidate();
+      // Slack doesn't verify signatures, so skip the secret dialog and post a hello to the channel instead
+      if (r.webhook.format === 'slack') ping.mutate(r.webhook);
+      else setSecret(r.signingSecret);
+    },
     onError: (e) => toast(errorMessage(e), 'error'),
   });
   const ping = useMutation({
-    mutationFn: (id: string) => api.webhooks.ping(project.id, id),
-    onSuccess: (d) => { toast(d.status === 'SUCCEEDED' ? `Ping delivered (HTTP ${d.responseCode})` : `Ping failed: ${d.lastError}`, d.status === 'SUCCEEDED' ? 'info' : 'error'); invalidate(); },
+    mutationFn: (w: WebhookView) => api.webhooks.ping(project.id, w.id),
+    onSuccess: (d, w) => {
+      const slack = w.format === 'slack';
+      const ok = d.status === 'SUCCEEDED';
+      toast(ok ? (slack ? 'Test message posted to Slack' : `Ping delivered (HTTP ${d.responseCode})`) : `Test failed: ${d.lastError}`, ok ? 'info' : 'error');
+      invalidate();
+    },
     onError: (e) => toast(errorMessage(e), 'error'),
   });
   const toggle = useMutation({ mutationFn: (w: WebhookView) => api.webhooks.toggle(project.id, w.id, !w.enabled), onSuccess: invalidate });
@@ -46,8 +69,8 @@ export function Webhooks() {
     <div className="stack" style={{ '--gap': '16px' } as React.CSSProperties}>
       <div className="row spread wrap">
         <p className="muted small" style={{ maxWidth: '70ch' }}>
-          Notify your deploy pipeline when secrets change so services restart with fresh values. Payloads contain ids and metadata only:
-          KeyVault can't send secret values because it can't read them. Every request is signed with HMAC-SHA256.
+          Post to a Slack channel when secrets change, or notify your deploy pipeline so services restart with fresh values. Messages contain
+          metadata only: KeyVault can't send secret names or values because it can't read them. JSON payloads are signed with HMAC-SHA256.
         </p>
         <Button variant="primary" onClick={() => setCreating(true)}><Icon name="plus" /> Add webhook</Button>
       </div>
@@ -61,7 +84,10 @@ export function Webhooks() {
                 {q.data.webhooks.map((w) => (
                   <tr key={w.id}>
                     <td style={{ maxWidth: 360 }}>
-                      <div className="code small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{w.url}</div>
+                      <div className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
+                        {w.format === 'slack' && <span className="badge">Slack</span>}
+                        <span className="code small" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{displayUrl(w)}</span>
+                      </div>
                       <div className="xs faint">{w.events.join(', ')}</div>
                     </td>
                     <td className="small">{envName(w.environmentId)}</td>
@@ -73,7 +99,7 @@ export function Webhooks() {
                       {w.lastDeliveryAt && <div className="xs faint" style={{ marginTop: 2 }}>{timeAgo(w.lastDeliveryAt)}</div>}
                     </td>
                     <td className="actions">
-                      <Button size="sm" busy={ping.isPending && ping.variables === w.id} onClick={() => ping.mutate(w.id)}>Send test</Button>
+                      <Button size="sm" busy={ping.isPending && ping.variables?.id === w.id} onClick={() => ping.mutate(w)}>Send test</Button>
                       <Button size="sm" variant="ghost" onClick={() => setInspect(w)}>Deliveries</Button>
                       <Button size="sm" variant="ghost" onClick={() => toggle.mutate(w)}>{w.enabled ? 'Disable' : 'Enable'}</Button>
                       <Button size="icon" variant="ghost" aria-label="Delete webhook" onClick={() => remove.mutate(w.id)}><Icon name="trash" /></Button>
@@ -86,7 +112,8 @@ export function Webhooks() {
         ) : (
           <div className="empty">
             <h3>No webhooks yet</h3>
-            <p>Point one at your CI (GitHub Actions repository_dispatch, a Vercel deploy hook, or your own endpoint) to redeploy whenever a secret changes.</p>
+            <p>Connect a Slack channel so your team sees every change and review request, or point one at your CI (GitHub Actions repository_dispatch, a Vercel deploy hook, or your own endpoint) to redeploy whenever a secret changes.</p>
+            <Button variant="primary" onClick={() => { pickFormat('slack'); setCreating(true); }}>Connect Slack</Button>
           </div>
         )}
       </div>
@@ -97,8 +124,23 @@ export function Webhooks() {
       </div>
 
       <Modal open={creating} onClose={() => setCreating(false)} title="Add webhook" description="Must be a public https:// endpoint. Private and internal addresses are rejected."
-        footer={<><Button onClick={() => setCreating(false)}>Cancel</Button><Button variant="primary" busy={create.isPending} disabled={!url.trim() || events.size === 0} onClick={() => create.mutate()}>Add webhook</Button></>}>
-        <Field label="Endpoint URL" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://api.example.com/hooks/keyvault" autoFocus code />
+        footer={<><Button onClick={() => setCreating(false)}>Cancel</Button><Button variant="primary" busy={create.isPending} disabled={!url.trim() || events.size === 0} onClick={() => create.mutate()}>{format === 'slack' ? 'Connect Slack' : 'Add webhook'}</Button></>}>
+        <div className="field">
+          <span className="label">Send to</span>
+          <div className="env-chips">
+            <button type="button" className={`chip ${format === 'slack' ? 'on' : ''}`} aria-pressed={format === 'slack'} onClick={() => pickFormat('slack')}>Slack channel</button>
+            <button type="button" className={`chip ${format === 'json' ? 'on' : ''}`} aria-pressed={format === 'json'} onClick={() => pickFormat('json')}>Custom endpoint (signed JSON)</button>
+          </div>
+        </div>
+        <Field label={format === 'slack' ? 'Slack webhook URL' : 'Endpoint URL'} value={url} onChange={(e) => onUrl(e.target.value)}
+          placeholder={format === 'slack' ? 'https://hooks.slack.com/services/T…/B…/…' : 'https://api.example.com/hooks/keyvault'} autoFocus code
+          hint={format === 'slack' ? (
+            <>
+              In Slack: <a href="https://api.slack.com/apps?new_app=1" target="_blank" rel="noreferrer">create an app</a> → Incoming Webhooks → turn
+              on → Add New Webhook → pick a channel, then paste the URL here. Mattermost and other Slack-compatible URLs work too.
+              {slackUrlLooksWrong && <><br /><span style={{ color: 'var(--warning)' }}>This isn't a hooks.slack.com URL. That's fine for Slack-compatible tools; otherwise double-check it.</span></>}
+            </>
+          ) : undefined} />
         <div className="field">
           <label htmlFor="wh-env">Environment</label>
           <select id="wh-env" className="select" value={envId} onChange={(e) => setEnvId(e.target.value)}>
@@ -137,7 +179,7 @@ function Deliveries({ webhook, onClose }: { webhook: WebhookView; onClose: () =>
     onSuccess: () => { toast('Queued for redelivery'); void q.refetch(); },
   });
   return (
-    <Modal open onClose={onClose} wide title="Recent deliveries" description={webhook.url}>
+    <Modal open onClose={onClose} wide title="Recent deliveries" description={displayUrl(webhook)}>
       {q.isLoading ? <Spinner /> : q.data?.length ? (
         <div className="panel table-wrap">
           <table className="table">

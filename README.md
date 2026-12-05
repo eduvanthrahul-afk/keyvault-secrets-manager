@@ -53,6 +53,7 @@ KeyVault stores your team's API keys and environment variables **encrypted in th
 - **`kv` CLI.** `kv run -- npm start` decrypts in memory and injects secrets into the process without writing anything to disk; `kv doctor` fails CI on critical findings.
 - **CI/CD access tokens.** Read-only, environment-scoped and expiring. The server stores only a hash and a wrapped key it can't open.
 - **Signed webhooks.** Redeploy when secrets change, with HMAC signatures, retries with backoff and SSRF protection.
+- **Slack notifications.** Paste a Slack incoming-webhook URL and the channel gets a readable message for every change, rotation and review request. Like every webhook, it carries metadata only, never a secret's name or value.
 - **Fast UI.** Click-to-edit values, multi-select with shift-click, undo for deletes, paste a `.env` anywhere to import, keyboard shortcuts (`/` `n` `i` `r` `?`), light and dark themes.
 - **One-time share links.** Burn-after-reading, with the key kept in the URL fragment (never sent to the server).
 
