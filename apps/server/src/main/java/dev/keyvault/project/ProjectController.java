@@ -24,10 +24,13 @@ public class ProjectController {
     private final JdbcClient db;
     private final RateLimiter limiter;
 
-    public ProjectController(ProjectService projects, JdbcClient db, RateLimiter limiter) {
+    private final dev.keyvault.audit.AuditService audit;
+
+    public ProjectController(ProjectService projects, JdbcClient db, RateLimiter limiter, dev.keyvault.audit.AuditService audit) {
         this.projects = projects;
         this.db = db;
         this.limiter = limiter;
+        this.audit = audit;
     }
 
     @GetMapping("/projects")
@@ -121,8 +124,15 @@ public class ProjectController {
     @GetMapping("/users/lookup")
     public UserLookup lookup(@RequestParam @Email String email, HttpServletRequest http) {
         var p = Principals.user();
+        // FIX #8 (user enumeration): only someone who can actually invite (ADMIN+ somewhere) may look up
+        // accounts, it is rate limited per user and IP, and every lookup is written to the caller's audit log.
+        boolean canInvite = db.sql("SELECT EXISTS(SELECT 1 FROM project_members WHERE user_id = ? AND role IN ('ADMIN','OWNER'))")
+                .param(p.userId()).query(Boolean.class).single();
+        if (!canInvite) throw ApiException.forbidden("Only project admins can look up accounts to invite");
         limiter.check(RateLimiter.Policy.LOOKUP, p.userId().toString());
         limiter.check(RateLimiter.Policy.LOOKUP, ClientInfo.of(http).ip());
+        audit.recordAsync(dev.keyvault.audit.AuditService.Event.of(dev.keyvault.audit.AuditService.Actor.user(p.userId(), p.email()),
+                null, "user.lookup").details(java.util.Map.of("email", email.trim().toLowerCase(Locale.ROOT))));
         return db.sql("SELECT id, email, display_name, public_key FROM users WHERE email = ?")
                 .param(email.trim().toLowerCase(Locale.ROOT))
                 .query((rs, i) -> new UserLookup(rs.getObject("id", UUID.class), rs.getString("email"),

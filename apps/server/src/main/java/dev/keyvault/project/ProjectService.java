@@ -221,8 +221,10 @@ public class ProjectService {
         if (current == Role.OWNER && newRole != Role.OWNER) ensureAnotherOwner(projectId, target);
         db.sql("UPDATE project_members SET role = ? WHERE project_id = ? AND user_id = ?")
                 .params(newRole.name(), projectId, target).update();
+        // FIX #3: creating tokens needs DEVELOPER; a demoted member must not keep machine access.
+        int tokens = newRole.atLeast(Role.DEVELOPER) ? 0 : revokeTokensCreatedBy(target, projectId, null);
         audit.record(Event.of(actor(p), projectId, "member.role_changed").target("user", target)
-                .details(Map.of("from", current.name(), "to", newRole.name())));
+                .details(Map.of("from", current.name(), "to", newRole.name(), "tokensRevoked", tokens)));
     }
 
     /**
@@ -245,9 +247,12 @@ public class ProjectService {
         db.sql("DELETE FROM environment_key_grants WHERE user_id = ? AND environment_id IN (SELECT id FROM environments WHERE project_id = ?)")
                 .params(target, projectId).update();
         db.sql("DELETE FROM project_members WHERE project_id = ? AND user_id = ?").params(projectId, target).update();
+        // FIX #3: tokens carry their own copy of the env key, so deleting the member's grants is not
+        // enough. Revoke every token they created in this project, immediately.
+        int tokens = revokeTokensCreatedBy(target, projectId, null);
         touch(projectId);
         audit.record(Event.of(actor(p), projectId, self ? "member.left" : "member.removed").target("user", target)
-                .details(Map.of("environmentsFlaggedForRotation", flagged)));
+                .details(Map.of("environmentsFlaggedForRotation", flagged, "tokensRevoked", tokens)));
     }
 
     @Transactional
@@ -267,7 +272,9 @@ public class ProjectService {
                 """).params(envId, target, projectId).update();
         if (n == 0) throw ApiException.notFound("Grant");
         db.sql("UPDATE environments SET rotation_needed = TRUE WHERE id = ?").param(envId).update();
-        audit.record(Event.of(actor(p), projectId, "grant.revoked").target("environment", envId).details(Map.of("user", target.toString())));
+        int tokens = revokeTokensCreatedBy(target, projectId, envId); // FIX #3
+        audit.record(Event.of(actor(p), projectId, "grant.revoked").target("environment", envId)
+                .details(Map.of("user", target.toString(), "tokensRevoked", tokens)));
     }
 
     // ------------------------------------------------------------------- helpers
@@ -276,7 +283,10 @@ public class ProjectService {
     private void grantInternal(UserPrincipal p, UUID projectId, UUID envId, UUID target, String wrappedKey, Integer claimedVersion) {
         var env = access.requireEnv(envId, p.userId(), Role.ADMIN, true);
         if (!env.projectId().equals(projectId)) throw ApiException.notFound("Environment");
-        if (claimedVersion != null && claimedVersion != env.keyVersion()) {
+        // FIX #1: a rotation committing between requireEnv() and this insert would otherwise leave a
+        // grant for the OLD key behind. Read the version under the row lock.
+        int currentKey = access.lockKeyVersion(envId);
+        if (claimedVersion != null && claimedVersion != currentKey) {
             throw ApiException.conflict("stale_key", "Environment key has been rotated; reload and try again");
         }
         db.sql("""
@@ -285,7 +295,7 @@ public class ProjectService {
                 ON CONFLICT (environment_id, user_id) DO UPDATE SET wrapped_key = EXCLUDED.wrapped_key,
                   key_version = EXCLUDED.key_version, granted_by = EXCLUDED.granted_by, created_at = EXCLUDED.created_at
                 """)
-                .params(envId, target, wrappedKey, env.keyVersion(), p.userId(), Rows.now()).update();
+                .params(envId, target, wrappedKey, currentKey, p.userId(), Rows.now()).update();
     }
 
     private void insertEnvironment(UUID id, UUID projectId, String name, String slug, int position) {
@@ -306,6 +316,17 @@ public class ProjectService {
         int owners = db.sql("SELECT COUNT(*) FROM project_members WHERE project_id = ? AND role = 'OWNER' AND user_id <> ?")
                 .params(projectId, leaving).query(Integer.class).single();
         if (owners == 0) throw ApiException.conflict("last_owner", "Transfer ownership before removing the last owner");
+    }
+
+    /**
+     * Revokes the active service tokens a user created in a project (optionally one environment).
+     * Public so account deletion can reuse the same rule.
+     */
+    public int revokeTokensCreatedBy(UUID userId, UUID projectId, UUID envId) {
+        return db.sql("""
+                UPDATE service_tokens SET revoked_at = ? WHERE created_by = ? AND revoked_at IS NULL
+                  AND environment_id IN (SELECT id FROM environments WHERE project_id = ? AND (CAST(? AS UUID) IS NULL OR id = ?))
+                """).params(Rows.now(), userId, projectId, envId, envId).update();
     }
 
     private void touch(UUID projectId) {

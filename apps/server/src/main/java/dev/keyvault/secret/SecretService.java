@@ -79,11 +79,12 @@ public class SecretService {
     /** Inserts new secrets after checking ids and blind-index uniqueness under the environment lock. */
     private Set<String> insertNew(EnvContext env, List<SecretInput> secrets, UUID by) {
         UUID envId = env.environmentId();
-        lockEnvironment(envId);
+        // FIX #1: compare with the version read UNDER the lock, not the one read before it.
+        int currentKey = lockEnvironment(envId);
         Set<String> ids = new HashSet<>();
         Set<String> indexes = new HashSet<>();
         for (SecretInput s : secrets) {
-            requireCurrentKey(env, s.keyVersion());
+            requireCurrentKey(currentKey, s.keyVersion());
             if (!ids.add(s.id())) throw ApiException.badRequest("Duplicate secret id in request");
             if (!indexes.add(s.nameIndex())) throw ApiException.conflict("duplicate_name", "The same secret name appears twice");
         }
@@ -100,10 +101,10 @@ public class SecretService {
                     VALUES (?,?,?,?,?,?,1,?,?,?,?,?) ON CONFLICT (id) DO NOTHING
                     """)
                     .params(id, envId, s.nameIndex(), s.nameCiphertext(), s.valueCiphertext(), s.commentCiphertext(),
-                            env.keyVersion(), by, by, now, now)
+                            currentKey, by, by, now, now)
                     .update();
             if (n == 0) throw ApiException.conflict("duplicate_id", "Secret id already in use");
-            insertVersion(id, 1, s.nameIndex(), s.nameCiphertext(), s.valueCiphertext(), s.commentCiphertext(), env.keyVersion(), "CREATE", by);
+            insertVersion(id, 1, s.nameIndex(), s.nameCiphertext(), s.valueCiphertext(), s.commentCiphertext(), currentKey, "CREATE", by);
         }
         return ids;
     }
@@ -112,9 +113,12 @@ public class SecretService {
     public SecretView update(UserPrincipal p, UUID envId, UUID secretId, UpdateSecretRequest req) {
         EnvContext env = access.requireEnv(envId, p.userId(), Role.DEVELOPER, true);
         guardProtected(env);
-        requireCurrentKey(env, req.keyVersion());
+        // FIX #1: serialise with rotation. Without this lock an update that waited on the secret's row
+        // lock during a rotation would commit old-key ciphertext into the rotated environment.
+        int currentKey = lockEnvironment(envId);
+        requireCurrentKey(currentKey, req.keyVersion());
         int newVersion = applyChange(p.userId(), envId, secretId, req.expectedVersion(), req.nameIndex(), req.nameCiphertext(),
-                req.valueCiphertext(), req.commentCiphertext(), env.keyVersion(), "UPDATE");
+                req.valueCiphertext(), req.commentCiphertext(), currentKey, "UPDATE");
         metrics.secretsWritten("update", 1);
         audit.record(Event.of(actor(p), env.projectId(), "secret.updated").target("secret", secretId)
                 .details(Map.of("environment", envId.toString(), "version", newVersion)));
@@ -126,6 +130,7 @@ public class SecretService {
     public SecretView rollback(UserPrincipal p, UUID envId, UUID secretId, RollbackRequest req) {
         EnvContext env = access.requireEnv(envId, p.userId(), Role.DEVELOPER, true);
         guardProtected(env);
+        int currentKey = lockEnvironment(envId); // FIX #1, see update()
         record Old(String nameIndex, String name, String value, String comment, int keyVersion) {}
         Old old = db.sql("""
                 SELECT v.* FROM secret_versions v JOIN secrets s ON s.id = v.secret_id
@@ -135,9 +140,9 @@ public class SecretService {
                 .query((rs, i) -> new Old(rs.getString("name_index"), rs.getString("name_ciphertext"), rs.getString("value_ciphertext"),
                         rs.getString("comment_ciphertext"), rs.getInt("key_version")))
                 .optional().orElseThrow(() -> ApiException.notFound("Version"));
-        requireCurrentKey(env, old.keyVersion());
+        requireCurrentKey(currentKey, old.keyVersion());
         int newVersion = applyChange(p.userId(), envId, secretId, req.expectedVersion(), old.nameIndex(), old.name(), old.value(),
-                old.comment(), env.keyVersion(), "ROLLBACK");
+                old.comment(), currentKey, "ROLLBACK");
         audit.record(Event.of(actor(p), env.projectId(), "secret.rolled_back").target("secret", secretId)
                 .details(Map.of("environment", envId.toString(), "restoredVersion", req.toVersion(), "version", newVersion)));
         webhooks.enqueue(env.projectId(), envId, "secret.rolled_back", Map.of("secretIds", List.of(secretId.toString()), "version", newVersion, "actor", p.email()));
@@ -173,8 +178,22 @@ public class SecretService {
     public Map<String, Object> rotationSnapshot(UserPrincipal p, UUID envId) {
         EnvContext env = access.requireEnv(envId, p.userId(), Role.ADMIN, true);
         List<SecretView> secrets = load(envId);
+        // FIX #2: rotate() insists on EVERY stored version, so the snapshot must not reuse versions(),
+        // which is capped at 100 for the UI. One query for all history also removes the N+1 pattern.
         Map<UUID, List<VersionView>> history = new HashMap<>();
-        for (SecretView s : secrets) history.put(s.id(), versions(p, envId, s.id()));
+        for (SecretView s : secrets) history.put(s.id(), new java.util.ArrayList<>());
+        db.sql("""
+                SELECT v.*, u.email FROM secret_versions v JOIN secrets s ON s.id = v.secret_id
+                LEFT JOIN users u ON u.id = v.changed_by
+                WHERE s.environment_id = ? ORDER BY v.secret_id, v.version DESC
+                """)
+                .param(envId)
+                .query(rs -> {
+                    UUID sid = Rows.uuid(rs, "secret_id");
+                    history.computeIfAbsent(sid, k -> new java.util.ArrayList<>()).add(new VersionView(rs.getInt("version"),
+                            rs.getString("name_ciphertext"), rs.getString("value_ciphertext"), rs.getString("comment_ciphertext"),
+                            rs.getInt("key_version"), rs.getString("change_type"), rs.getString("email"), Rows.instant(rs, "created_at")));
+                });
         return Map.of("keyVersion", env.keyVersion(), "projectId", env.projectId(), "secrets", secrets, "versions", history);
     }
 
@@ -339,11 +358,11 @@ public class SecretService {
 
     /** Serialises writers per environment so name uniqueness and rotation checks are race-free. */
     private int lockEnvironment(UUID envId) {
-        return db.sql("SELECT key_version FROM environments WHERE id = ? FOR UPDATE").param(envId).query(Integer.class).single();
+        return access.lockKeyVersion(envId);
     }
 
-    private static void requireCurrentKey(EnvContext env, int keyVersion) {
-        if (keyVersion != env.keyVersion()) {
+    private static void requireCurrentKey(int currentKeyVersion, int keyVersion) {
+        if (keyVersion != currentKeyVersion) {
             throw ApiException.conflict("stale_key", "This environment's key was rotated. Reload to get the new key.");
         }
     }

@@ -20,11 +20,22 @@ public class RateLimiter {
         // Per-IP cap is generous because a whole office often shares one NAT address;
         // LOGIN_ACCOUNT (below) is what stops password guessing against a single account.
         LOGIN_IP(200, Duration.ofMinutes(5)),
+        // FIX #4 (lockout DoS): the strict per-account budget is keyed by account AND client IP, so a
+        // stranger guessing from their own address cannot lock the real user out. A looser per-account
+        // ceiling (below) still caps a distributed guessing attack against one account.
         LOGIN_ACCOUNT(8, Duration.ofMinutes(15)),
+        LOGIN_ACCOUNT_GLOBAL(50, Duration.ofMinutes(15)),
         REGISTER_IP(5, Duration.ofHours(1)),
         MFA(6, Duration.ofMinutes(5)),
+        // FIX #4 (TOTP brute force): per ACCOUNT, and deliberately NOT reset by a correct password.
+        // Otherwise "correct password -> 5 MFA guesses -> correct password again" loops forever.
+        MFA_ACCOUNT(10, Duration.ofMinutes(15)),
+        // Sudo-mode re-authentication, keyed by the signed-in user id (attackers can't drain it).
+        REAUTH(8, Duration.ofMinutes(15)),
         RECOVERY(5, Duration.ofHours(1)),
-        LOOKUP(60, Duration.ofMinutes(1)),
+        // FIX #8: a legitimate admin invites a handful of people; 20 lookups an hour is plenty and makes
+        // walking a list of emails to learn who has an account slow and visible in the audit log.
+        LOOKUP(20, Duration.ofHours(1)),
         SERVICE_TOKEN(120, Duration.ofMinutes(1)),
         SEND_OPEN(30, Duration.ofMinutes(5)),
         API(600, Duration.ofMinutes(1));

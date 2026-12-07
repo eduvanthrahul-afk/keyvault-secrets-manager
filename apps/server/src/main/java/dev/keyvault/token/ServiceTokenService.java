@@ -77,6 +77,12 @@ public class ServiceTokenService {
                 SELECT t.id, t.name, t.verifier, t.environment_id, e.project_id, t.key_version, e.key_version AS env_kv, t.last_used_at
                 FROM service_tokens t JOIN environments e ON e.id = t.environment_id
                 WHERE t.token_id = ? AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)
+                  -- FIX #3 (defence in depth): a token is only as good as its creator's CURRENT access.
+                  -- Even if some code path forgets to revoke it, a creator who left, was demoted below
+                  -- DEVELOPER or lost the environment grant can no longer read through their tokens.
+                  AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = e.project_id AND m.user_id = t.created_by
+                              AND m.role IN ('DEVELOPER', 'ADMIN', 'OWNER'))
+                  AND EXISTS (SELECT 1 FROM environment_key_grants g WHERE g.environment_id = e.id AND g.user_id = t.created_by)
                 """)
                 .params(tokenId, Rows.now())
                 .query((rs, i) -> new Row(Rows.uuid(rs, "id"), rs.getString("name"), rs.getString("verifier"),

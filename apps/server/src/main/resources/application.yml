@@ -30,9 +30,15 @@ spring:
 
 server:
   port: ${PORT:8080}
-  # Set to "framework" ONLY when running behind a trusted reverse proxy (Render, Fly, Nginx),
-  # otherwise clients could spoof X-Forwarded-For to dodge rate limits.
+  # Behind a reverse proxy (Caddy, Render, Fly, Nginx) set FORWARD_HEADERS_STRATEGY=native; otherwise none.
+  # Do NOT use "framework": Spring's ForwardedHeaderFilter takes the LEFTMOST X-Forwarded-For entry,
+  # which the client wrote itself on proxies that append (Render does), so rate limits keyed by IP
+  # could be dodged. "native" uses Tomcat's RemoteIpValve, which walks the header right-to-left and
+  # stops at the first address that is not a trusted proxy (see docs/FIXES.md #5).
   forward-headers-strategy: ${FORWARD_HEADERS_STRATEGY:none}
+  # Which peers may set X-Forwarded-* under "native": Spring Boot's default is private/loopback ranges
+  # only (Docker networks, PaaS internal load balancers). Override with the environment variable
+  # SERVER_TOMCAT_REMOTEIP_INTERNALPROXIES (a Java regex) if your proxy connects from elsewhere.
   shutdown: graceful
   compression:
     enabled: true

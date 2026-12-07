@@ -98,7 +98,7 @@ export interface AuditEvent {
   userAgent: string | null; details: Record<string, unknown>; hash: string;
 }
 
-export interface VerifyResult { valid: boolean; eventsChecked: number; firstBrokenIndex: number | null; headHash: string }
+export interface VerifyResult { valid: boolean; eventsChecked: number; firstBrokenIndex: number | null; headHash: string; signed: boolean }
 
 export interface SessionInfo { id: string; createdAt: string; lastSeenAt: string; expiresAt: string; ip: string | null; userAgent: string | null; current: boolean }
 

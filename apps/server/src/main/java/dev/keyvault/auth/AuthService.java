@@ -114,8 +114,10 @@ public class AuthService {
 
     public LoginOutcome login(LoginRequest req, ClientInfo client) {
         String email = normalizeEmail(req.email());
+        String accountAndIp = email + "|" + client.ip();
         limiter.check(Policy.LOGIN_IP, client.ip());
-        limiter.check(Policy.LOGIN_ACCOUNT, email);
+        limiter.check(Policy.LOGIN_ACCOUNT, accountAndIp);
+        limiter.check(Policy.LOGIN_ACCOUNT_GLOBAL, email);
 
         UserRecord user = users.findByEmail(email).orElse(null);
         if (user == null) {
@@ -128,7 +130,8 @@ public class AuthService {
             metrics.login("failure");
             throw ApiException.unauthorized(INVALID_CREDENTIALS);
         }
-        limiter.reset(Policy.LOGIN_ACCOUNT, email);
+        // Only this client's strict bucket is cleared. MFA_ACCOUNT is intentionally left alone (FIX #4).
+        limiter.reset(Policy.LOGIN_ACCOUNT, accountAndIp);
 
         if (user.totpEnabled()) {
             String mfaToken = Codec.randomToken(32);
@@ -148,6 +151,9 @@ public class AuthService {
             throw ApiException.unauthorized("Too many incorrect codes. Start again.");
         }
         UserRecord user = users.require(ch.userId());
+        // FIX #4: the attacker may hold the password and spray challenges from many IPs; this bucket
+        // follows the account, so total guesses stay bounded (~10 per 15 min, ~1e-5 success per window).
+        limiter.check(Policy.MFA_ACCOUNT, user.id().toString());
         String code = req.code().trim();
         boolean ok = code.matches("^\\d{6}$") ? totp.verifyAndConsume(user, code) : totp.consumeRecoveryCode(user, code);
         if (!ok) {
@@ -156,6 +162,7 @@ public class AuthService {
             throw ApiException.unauthorized("Incorrect verification code");
         }
         mfaChallenges.invalidate(key);
+        limiter.reset(Policy.MFA_ACCOUNT, user.id().toString());
         return startSession(user, client, code.matches("^\\d{6}$") ? "totp" : "recovery_code");
     }
 
@@ -198,7 +205,8 @@ public class AuthService {
     /** "Sudo mode" check for sensitive account changes: the user must prove the password again. */
     public UserRecord reauthenticate(UUID userId, String currentAuthKey) {
         UserRecord user = users.require(userId);
-        limiter.check(Policy.LOGIN_ACCOUNT, user.email());
+        // Keyed by user id, not email: anonymous login spam can no longer block a signed-in user's sudo actions.
+        limiter.check(Policy.REAUTH, userId.toString());
         if (!hasher.matches(currentAuthKey, user.authHash())) {
             audit.record(Event.of(Actor.user(user.id(), user.email()), null, "auth.reauth_failed"));
             throw new ApiException(HttpStatus.FORBIDDEN, "reauth_failed", "Current master password is incorrect");

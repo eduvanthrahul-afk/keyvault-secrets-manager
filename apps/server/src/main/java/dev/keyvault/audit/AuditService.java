@@ -41,9 +41,11 @@ public class AuditService {
 
     private final JdbcClient db;
     private final TransactionTemplate tx;
+    private final dev.keyvault.common.ServerCrypto crypto;
 
-    public AuditService(JdbcClient db, PlatformTransactionManager txManager) {
+    public AuditService(JdbcClient db, PlatformTransactionManager txManager, dev.keyvault.common.ServerCrypto crypto) {
         this.db = db;
+        this.crypto = crypto;
         this.tx = new TransactionTemplate(txManager);
         this.tx.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
@@ -68,7 +70,11 @@ public class AuditService {
                             UUID projectId, String action, String targetType, String targetId, String ip, String userAgent,
                             Map<String, Object> details, String hash) {}
 
-    public record VerifyResult(boolean valid, long eventsChecked, Long firstBrokenIndex, String headHash) {}
+    /**
+     * signed = the head carries a valid server-key MAC, so even a database administrator could not have
+     * rewritten or truncated the chain without detection. false = legacy head not yet re-signed.
+     */
+    public record VerifyResult(boolean valid, long eventsChecked, Long firstBrokenIndex, String headHash, boolean signed) {}
 
     public static String chainFor(UUID projectId, UUID actorId) {
         if (projectId != null) return "project:" + projectId;
@@ -148,8 +154,8 @@ public class AuditService {
                     .update();
             prev = hash;
         }
-        db.sql("UPDATE audit_chain_heads SET last_index = ?, last_hash = ? WHERE chain_key = ?")
-                .params(index, prev, chainKey).update();
+        db.sql("UPDATE audit_chain_heads SET last_index = ?, last_hash = ?, head_mac = ? WHERE chain_key = ?")
+                .params(index, prev, headMac(chainKey, index, prev), chainKey).update();
     }
 
     public List<EventView> list(String chainKey, Long beforeSeq, int limit) {
@@ -185,11 +191,24 @@ public class AuditService {
             prev.set(computed);
             expectedIndex[0]++;
         });
-        String head = db.sql("SELECT last_hash FROM audit_chain_heads WHERE chain_key = ?").param(chainKey)
-                .query(String.class).optional().orElse(GENESIS);
+        record HeadRow(long index, String hash, String mac) {}
+        HeadRow head = db.sql("SELECT last_index, last_hash, head_mac FROM audit_chain_heads WHERE chain_key = ?").param(chainKey)
+                .query((rs, i) -> new HeadRow(rs.getLong(1), rs.getString(2), rs.getString(3)))
+                .optional().orElse(new HeadRow(0, GENESIS, null));
         long checked = expectedIndex[0] - 1;
-        if (broken[0] == null && !head.equals(prev.get())) broken[0] = checked + 1; // tail truncated
-        return new VerifyResult(broken[0] == null, checked, broken[0], head);
+        if (broken[0] == null && !head.hash().equals(prev.get())) broken[0] = checked + 1; // tail truncated
+        // FIX #9: the MAC is checked against what we RECOMPUTED, not against the stored head. A consistent
+        // rewrite (edit + recompute hashes + update head) or a truncation changes (index, hash), and nobody
+        // without KEYVAULT_SERVER_KEY can produce the matching MAC.
+        boolean signed = head.mac() != null;
+        if (broken[0] == null && signed && !Codec.constantTimeEquals(head.mac(), headMac(chainKey, checked, prev.get()))) {
+            broken[0] = checked; // the newest event can no longer be trusted
+        }
+        return new VerifyResult(broken[0] == null, checked, broken[0], head.hash(), signed);
+    }
+
+    private String headMac(String chainKey, long index, String hash) {
+        return Codec.hex(crypto.mac("audit-head|" + chainKey + "|" + index + "|" + hash));
     }
 
     static String hash(String prev, String chainKey, long index, Instant at, String actorType, UUID actorId, String actorLabel,

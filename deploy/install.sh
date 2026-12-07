@@ -86,6 +86,11 @@ chmod 700 backups 2>/dev/null || true
 # ---- 3. configuration (only on first install) -----------------------------------
 if [[ -f .env ]]; then
   info "Keeping existing .env (your keys and settings)"
+  # Security fix: "framework" trusted the client-controlled leftmost X-Forwarded-For entry.
+  if grep -q '^FORWARD_HEADERS_STRATEGY=framework' .env; then
+    sed -i.bak 's/^FORWARD_HEADERS_STRATEGY=framework/FORWARD_HEADERS_STRATEGY=native/' .env && rm -f .env.bak
+    info "Switched FORWARD_HEADERS_STRATEGY from framework to native (safer client-IP handling)"
+  fi
   # Move the pinned version forward on upgrade.
   if grep -q '^KEYVAULT_VERSION=' .env; then
     sed -i.bak "s/^KEYVAULT_VERSION=.*/KEYVAULT_VERSION=$IMAGE_TAG/" .env && rm -f .env.bak
@@ -120,7 +125,7 @@ else
       echo "COMPOSE_PROFILES=https"   # so a plain "docker compose up -d" also starts Caddy
       echo "KEYVAULT_DOMAIN=$DOMAIN"
       echo "KEYVAULT_APP_ORIGIN=https://$DOMAIN"
-      echo "FORWARD_HEADERS_STRATEGY=framework"
+      echo "FORWARD_HEADERS_STRATEGY=native"
     } > .env
   fi
   {

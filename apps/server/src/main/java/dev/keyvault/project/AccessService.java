@@ -34,6 +34,17 @@ public class AccessService {
         return role;
     }
 
+    /**
+     * Locks the environment row (SELECT … FOR UPDATE) and returns its CURRENT key version.
+     * Every write that depends on the key version must compare against this value, not against
+     * the version read earlier by {@link #requireEnv}: a rotation can commit in between, and under
+     * READ COMMITTED a later UPDATE would happily overwrite rotated ciphertext with old-key data.
+     */
+    public int lockKeyVersion(UUID environmentId) {
+        return db.sql("SELECT key_version FROM environments WHERE id = ? FOR UPDATE")
+                .param(environmentId).query(Integer.class).single();
+    }
+
     public EnvContext requireEnv(UUID environmentId, UUID userId, Role minimum, boolean requireGrant) {
         EnvContext ctx = db.sql("""
                 SELECT e.id, e.project_id, e.name, e.slug, e.key_version, e.protected, m.role,

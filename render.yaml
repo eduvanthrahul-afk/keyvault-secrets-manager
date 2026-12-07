@@ -21,9 +21,11 @@ services:
       # never change it after people enable 2FA.
       - key: KEYVAULT_SERVER_KEY
         generateValue: true
-      # Render terminates HTTPS in its proxy, so trust its X-Forwarded-* headers.
+      # Render terminates HTTPS in its proxy. Render APPENDS to a client-sent X-Forwarded-For, so the
+      # leftmost entry is forgeable: "native" (Tomcat RemoteIpValve) reads right-to-left instead.
+      # See docs/FIXES.md #5 for how to verify the IP shown under Account > Sessions after deploying.
       - key: FORWARD_HEADERS_STRATEGY
-        value: framework
+        value: native
       # Free instances have 512 MB: keep the heap modest and favor low memory over peak speed.
       - key: JAVA_TOOL_OPTIONS
         value: -XX:MaxRAMPercentage=55 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xss512k -XX:+ExitOnOutOfMemoryError

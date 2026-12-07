@@ -1,5 +1,16 @@
 # Caddy gets and renews a Let's Encrypt certificate for this domain automatically.
+#
+# Security notes (docs/FIXES.md #5 and #7):
+#  - request_body caps uploads at the proxy, including chunked bodies that carry no Content-Length.
+#    The app enforces the same 8 MB limit, so this is defence in depth and keeps junk off the JVM.
+#  - Caddy does not trust X-Forwarded-For from clients unless trusted_proxies is configured, so the
+#    header the app receives holds the real client IP. Keep FORWARD_HEADERS_STRATEGY=native.
+#  - HSTS, CSP and the other security headers are set by the app itself.
 {$KEYVAULT_DOMAIN} {
 	encode zstd gzip
+	request_body {
+		max_size 8MB
+	}
+	header -Server
 	reverse_proxy app:8080
 }

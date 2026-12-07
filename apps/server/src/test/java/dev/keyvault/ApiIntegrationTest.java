@@ -39,6 +39,7 @@ class ApiIntegrationTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper json;
     @Autowired JdbcClient db;
+    @Autowired org.springframework.transaction.PlatformTransactionManager txManager;
 
     static String key32() { return Codec.randomToken(32); }
     static String env() { return "kv1." + Codec.randomToken(48); }
@@ -611,5 +612,179 @@ class ApiIntegrationTest {
                 "https://192.168.1.1/x", "https://[::1]/x", "ftp://example.com", "https://user:pw@example.com/")) {
             org.assertj.core.api.Assertions.assertThatThrownBy(() -> strict.check(bad)).as(bad).isInstanceOf(dev.keyvault.common.ApiException.class);
         }
+    }
+
+    // ------------------------------------------------------ security fixes (docs/FIXES.md)
+
+    /**
+     * Simulates a key rotation that holds the environment lock, bumps key_version to 2 and commits while
+     * a write built for key version 1 is in flight. Returns the HTTP status the write ended with.
+     */
+    int writeDuringRotation(String envId, MockHttpServletRequestBuilder write) throws Exception {
+        var tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
+        var locked = new java.util.concurrent.CountDownLatch(1);
+        var release = new java.util.concurrent.CountDownLatch(1);
+        Thread rotation = new Thread(() -> tx.executeWithoutResult(st -> {
+            db.sql("SELECT key_version FROM environments WHERE id = ? FOR UPDATE").param(UUID.fromString(envId)).query(Integer.class).single();
+            db.sql("UPDATE environments SET key_version = 2 WHERE id = ?").param(UUID.fromString(envId)).update();
+            locked.countDown();
+            try { release.await(10, java.util.concurrent.TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }));
+        rotation.start();
+        assertThat(locked.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        var pool = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            var result = pool.submit(() -> mvc.perform(write).andReturn().getResponse().getStatus());
+            Thread.sleep(500); // let the write reach the lock (before the fix it simply finished here)
+            release.countDown();
+            rotation.join(10_000);
+            return result.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    /** FIX #1: an update that races a rotation must be refused, never written with the old key. */
+    @Test
+    void updateRacingRotationIsRejectedAsStale() throws Exception {
+        Account a = register("race");
+        Project p = createProject(a);
+        String env = p.envIds().get(0);
+        String sid = uuid();
+        call(post("/api/environments/" + env + "/secrets"), a, Map.of("secrets", List.of(secret(sid))), 200);
+        Map<String, Object> upd = secret(sid);
+        upd.remove("id");
+        upd.put("expectedVersion", 1);
+        upd.put("keyVersion", 1);
+        int status = writeDuringRotation(env, api(put("/api/environments/" + env + "/secrets/" + sid), a, upd));
+        assertThat(status).isEqualTo(409);
+        Integer kv = db.sql("SELECT key_version FROM secrets WHERE id = ?").param(UUID.fromString(sid)).query(Integer.class).single();
+        Integer version = db.sql("SELECT version FROM secrets WHERE id = ?").param(UUID.fromString(sid)).query(Integer.class).single();
+        assertThat(version).as("the stale write must not have been applied").isEqualTo(1);
+        assertThat(kv).isEqualTo(1);
+    }
+
+    /** FIX #1: same race on create, where the env lock was taken but the stale pre-lock version was compared. */
+    @Test
+    void createRacingRotationIsRejectedAsStale() throws Exception {
+        Account a = register("race2");
+        Project p = createProject(a);
+        String env = p.envIds().get(0);
+        int status = writeDuringRotation(env, api(post("/api/environments/" + env + "/secrets"), a, Map.of("secrets", List.of(secret(uuid())))));
+        assertThat(status).isEqualTo(409);
+        assertThat(db.sql("SELECT COUNT(*) FROM secrets WHERE environment_id = ?").param(UUID.fromString(env)).query(Integer.class).single()).isZero();
+    }
+
+    /** FIX #2: rotation needs every version; the snapshot used to stop at 100 and rotation then failed forever. */
+    @Test
+    void rotationSnapshotIncludesFullHistoryBeyond100Versions() throws Exception {
+        Account a = register("history");
+        Project p = createProject(a);
+        String env = p.envIds().get(0);
+        String sid = uuid();
+        call(post("/api/environments/" + env + "/secrets"), a, Map.of("secrets", List.of(secret(sid))), 200);
+        for (int v = 2; v <= 130; v++) { // seed a long history directly: 129 PUTs would only slow the test down
+            db.sql("""
+                    INSERT INTO secret_versions (secret_id, version, name_index, name_ciphertext, value_ciphertext, comment_ciphertext,
+                      key_version, change_type, changed_by, created_at) VALUES (?,?,?,?,?,NULL,1,'UPDATE',?,now())
+                    """).params(UUID.fromString(sid), v, key32(), env(), env(), UUID.fromString(a.userId())).update();
+        }
+        JsonNode snap = call(get("/api/environments/" + env + "/rotation"), a, null, 200);
+        JsonNode history = snap.at("/versions/" + sid);
+        assertThat(history).hasSize(130);
+        // the UI listing stays capped
+        assertThat(call(get("/api/environments/" + env + "/secrets/" + sid + "/versions"), a, null, 200)).hasSize(100);
+
+        List<Map<String, Object>> versions = new ArrayList<>();
+        for (JsonNode v : history) {
+            versions.add(Map.of("version", v.get("version").asInt(), "nameIndex", key32(), "nameCiphertext", env(), "valueCiphertext", env()));
+        }
+        Map<String, Object> rotated = Map.of("id", sid, "nameIndex", key32(), "nameCiphertext", env(), "valueCiphertext", env(), "versions", versions);
+        JsonNode r = call(post("/api/environments/" + env + "/rotation"), a, Map.of("expectedKeyVersion", 1,
+                "grants", List.of(Map.of("userId", a.userId(), "wrappedKey", sealed())), "secrets", List.of(rotated)), 200);
+        assertThat(r.get("newKeyVersion").asInt()).isEqualTo(2);
+    }
+
+    String issueToken(Account a, String env) throws Exception {
+        byte[] authSecret = Codec.randomBytes(32);
+        String tokenId = Codec.randomToken(16);
+        call(post("/api/environments/" + env + "/tokens"), a, Map.of("tokenId", tokenId, "name", "ci",
+                "verifier", Codec.sha256B64u(authSecret), "wrappedEnvKey", env(), "keyVersion", 1), 200);
+        return "KV-Service-Token " + tokenId + "." + Codec.b64u(authSecret);
+    }
+
+    int tokenStatus(String header) throws Exception {
+        return mvc.perform(get("/api/v1/service/secrets").header("Authorization", header)).andReturn().getResponse().getStatus();
+    }
+
+    /** FIX #3: a removed member's CI token must stop working immediately, not at the next rotation. */
+    @Test
+    void removedOrDemotedMembersLoseTokenAccess() throws Exception {
+        Account owner = register("own");
+        Account dev = register("leaver");
+        Account dev2 = register("demoted");
+        Project p = createProject(owner);
+        String env = p.envIds().get(0);
+        for (Account d : List.of(dev, dev2)) {
+            call(post("/api/projects/" + p.id() + "/members"), owner, Map.of("userId", d.userId(), "role", "DEVELOPER",
+                    "grants", List.of(Map.of("environmentId", env, "wrappedKey", sealed()))), 200);
+        }
+        String leaverToken = issueToken(dev, env);
+        String demotedToken = issueToken(dev2, env);
+        assertThat(tokenStatus(leaverToken)).isEqualTo(200);
+        assertThat(tokenStatus(demotedToken)).isEqualTo(200);
+
+        call(delete("/api/projects/" + p.id() + "/members/" + dev.userId()), owner, null, 204);
+        assertThat(tokenStatus(leaverToken)).isEqualTo(401);
+
+        call(patch("/api/projects/" + p.id() + "/members/" + dev2.userId()), owner, Map.of("role", "VIEWER"), 200);
+        assertThat(tokenStatus(demotedToken)).isEqualTo(401);
+        assertThat(db.sql("SELECT COUNT(*) FROM service_tokens WHERE revoked_at IS NULL AND created_by IN (?, ?)")
+                .params(UUID.fromString(dev.userId()), UUID.fromString(dev2.userId())).query(Integer.class).single()).isZero();
+
+        // defence in depth: even if a grant disappears without the revocation code running, the token stops working
+        String ownerToken = issueToken(owner, env);
+        assertThat(tokenStatus(ownerToken)).isEqualTo(200);
+        db.sql("DELETE FROM environment_key_grants WHERE environment_id = ? AND user_id = ?")
+                .params(UUID.fromString(env), UUID.fromString(owner.userId())).update();
+        assertThat(tokenStatus(ownerToken)).isEqualTo(401);
+    }
+
+    /** FIX #8: only people who can invite may look accounts up. */
+    @Test
+    void userLookupRequiresAdminSomewhere() throws Exception {
+        Account target = register("findme");
+        Account loner = register("loner");
+        call(get("/api/users/lookup?email=" + target.email()), loner, null, 403);
+        Account admin = register("inviter");
+        createProject(admin);
+        JsonNode found = call(get("/api/users/lookup?email=" + target.email()), admin, null, 200);
+        assertThat(found.get("id").asText()).isEqualTo(target.userId());
+    }
+
+    /**
+     * FIX #9: someone with database access truncates the chain and rewrites the head consistently.
+     * Plain hashes can't notice (the rest of the chain is still self-consistent); the server-key MAC can.
+     */
+    @Test
+    void auditHeadMacDetectsConsistentRewriteByDatabaseAdmin() throws Exception {
+        Account a = register("dba");
+        Project p = createProject(a);
+        call(post("/api/environments/" + p.envIds().get(0) + "/secrets"), a, Map.of("secrets", List.of(secret(uuid()))), 200);
+        String chain = "project:" + p.id();
+        JsonNode ok = call(get("/api/projects/" + p.id() + "/audit/verify"), a, null, 200);
+        assertThat(ok.get("valid").asBoolean()).isTrue();
+        assertThat(ok.get("signed").asBoolean()).isTrue();
+        long last = ok.get("eventsChecked").asLong();
+
+        // "make the secret.created event disappear": delete it and point the head at the previous event
+        String prevHash = db.sql("SELECT hash FROM audit_events WHERE chain_key = ? AND chain_index = ?")
+                .params(chain, last - 1).query(String.class).single();
+        db.sql("DELETE FROM audit_events WHERE chain_key = ? AND chain_index = ?").params(chain, last).update();
+        db.sql("UPDATE audit_chain_heads SET last_index = ?, last_hash = ? WHERE chain_key = ?").params(last - 1, prevHash, chain).update();
+
+        JsonNode tampered = call(get("/api/projects/" + p.id() + "/audit/verify"), a, null, 200);
+        assertThat(tampered.get("valid").asBoolean()).isFalse();
     }
 }
