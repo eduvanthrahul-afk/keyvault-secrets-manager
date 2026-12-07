@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { launch } from './spawn';
 import { parseArgs } from 'node:util';
 import { analyzeHealth } from '@keyvault/crypto';
@@ -23,7 +24,9 @@ Usage:
 Values may reference other secrets (\${HOST}:\${PORT}); they are resolved locally before use.
 
 Configuration (flags override environment variables):
-  --token, KEYVAULT_TOKEN   Access token (kvs_…), created under Project → Access tokens
+  KEYVAULT_TOKEN            Access token (kvs_…), created under Project → Access tokens
+  KEYVAULT_TOKEN_FILE       Path to a file holding the token (Docker/Kubernetes secrets)
+  --token                   Same, but visible to other users via the process list; avoid it
   --url,   KEYVAULT_URL     Server URL (default http://localhost:8080)
 `;
 
@@ -52,9 +55,14 @@ async function main(argv: string[]): Promise<number> {
   if (opts.version) return out('2.1.0\n');
   if (opts.help || !cmd) return out(HELP);
 
-  const token = opts.token ?? process.env.KEYVAULT_TOKEN;
+  // Command-line arguments are readable by every local user (ps, /proc/<pid>/cmdline) and often end up in
+  // shell history and CI logs, so a token passed with --token is effectively disclosed. Prefer env/file.
+  if (opts.token) {
+    process.stderr.write('kv: warning: --token is visible in the process list and shell history; use KEYVAULT_TOKEN or KEYVAULT_TOKEN_FILE\n');
+  }
+  const token = opts.token ?? process.env.KEYVAULT_TOKEN ?? readTokenFile(process.env.KEYVAULT_TOKEN_FILE);
   const url = opts.url ?? process.env.KEYVAULT_URL ?? 'http://localhost:8080';
-  if (!token) throw new CliError('No token. Set KEYVAULT_TOKEN or pass --token.');
+  if (!token) throw new CliError('No token. Set KEYVAULT_TOKEN or KEYVAULT_TOKEN_FILE.');
   const env = await fetchEnvironment(url, token);
   const values = () => resolveAll(env.secrets);
 
@@ -101,6 +109,15 @@ async function main(argv: string[]): Promise<number> {
     }
     default:
       throw new CliError(`Unknown command "${cmd}". Run kv --help.`);
+  }
+}
+
+function readTokenFile(path: string | undefined): string | undefined {
+  if (!path) return undefined;
+  try {
+    return readFileSync(path, 'utf8').trim();
+  } catch (e) {
+    throw new CliError(`Could not read KEYVAULT_TOKEN_FILE (${path}): ${(e as Error).message}`);
   }
 }
 

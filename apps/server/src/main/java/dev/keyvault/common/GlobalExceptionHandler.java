@@ -43,6 +43,12 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class,
             MissingRequestHeaderException.class, IllegalArgumentException.class})
     ResponseEntity<ProblemDetail> badInput(Exception e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof dev.keyvault.web.RequestSizeLimitFilter.PayloadTooLargeException) {
+                return ResponseEntity.status(HttpStatus.CONTENT_TOO_LARGE)
+                        .body(problem(HttpStatus.CONTENT_TOO_LARGE, "payload_too_large", "Request body is too large"));
+            }
+        }
         return ResponseEntity.badRequest().body(problem(HttpStatus.BAD_REQUEST, "bad_request", "Malformed request"));
     }
 

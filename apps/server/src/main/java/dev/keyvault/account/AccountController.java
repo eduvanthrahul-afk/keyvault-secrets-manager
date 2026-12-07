@@ -177,6 +177,8 @@ public class AccountController {
                 """).params(u.id(), u.id()).update();
         db.sql("UPDATE environments SET rotation_needed = TRUE WHERE id IN (SELECT environment_id FROM environment_key_grants WHERE user_id = ?)")
                 .param(u.id()).update();
+        // FIX #3: service_tokens.created_by has no foreign key, so tokens would outlive the account.
+        db.sql("UPDATE service_tokens SET revoked_at = now() WHERE created_by = ? AND revoked_at IS NULL").param(u.id()).update();
         audit.record(Event.of(actor(p), null, "account.deleted"));
         users.delete(u.id()); // cascades sessions, grants, memberships, sends
         return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, sessions.clearCookie().toString()).build();

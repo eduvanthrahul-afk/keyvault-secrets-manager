@@ -12,11 +12,7 @@ import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,6 +20,19 @@ import java.util.Map;
 import java.util.UUID;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
+import jakarta.annotation.PreDestroy;
+import org.apache.hc.client5.http.DnsResolver;
+import org.apache.hc.client5.http.SystemDefaultDnsResolver;
+import org.apache.hc.client5.http.classic.methods.HttpPost;
+import org.apache.hc.client5.http.config.ConnectionConfig;
+import org.apache.hc.client5.http.config.RequestConfig;
+import org.apache.hc.client5.http.impl.classic.CloseableHttpClient;
+import org.apache.hc.client5.http.impl.classic.HttpClients;
+import org.apache.hc.client5.http.impl.io.PoolingHttpClientConnectionManagerBuilder;
+import org.apache.hc.core5.http.ContentType;
+import org.apache.hc.core5.http.io.entity.EntityUtils;
+import org.apache.hc.core5.http.io.entity.StringEntity;
+import org.apache.hc.core5.util.Timeout;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -60,10 +69,14 @@ public class WebhookService {
     private final boolean allowPrivate;
     private final String appOrigin;
     private final ObjectMapper json = JsonMapper.builder().build();
-    private final HttpClient http = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(5))
-            .followRedirects(HttpClient.Redirect.NEVER) // a redirect could point at an internal address
-            .build();
+    /**
+     * FIX #6 (DNS rebinding): the old code resolved the host to CHECK it, then java.net.http resolved it
+     * AGAIN to CONNECT. An attacker's DNS server can answer "public IP" the first time and "127.0.0.1"
+     * the second. Here the connection manager asks {@link PublicOnlyDnsResolver} for the addresses it
+     * will actually dial, so check and use are the same lookup. Redirects stay off (a 3xx could point
+     * inside), no system proxy is used, and retries are disabled.
+     */
+    private final CloseableHttpClient http;
 
     public WebhookService(JdbcClient db, ServerCrypto crypto, PlatformTransactionManager txm,
                           @Value("${keyvault.webhooks.allow-http:false}") boolean allowHttp,
@@ -75,6 +88,54 @@ public class WebhookService {
         this.allowHttp = allowHttp;
         this.allowPrivate = allowPrivate;
         this.appOrigin = appOrigin;
+        this.http = HttpClients.custom()
+                .setConnectionManager(PoolingHttpClientConnectionManagerBuilder.create()
+                        .setDnsResolver(new PublicOnlyDnsResolver(SystemDefaultDnsResolver.INSTANCE, allowPrivate))
+                        .setDefaultConnectionConfig(ConnectionConfig.custom()
+                                .setConnectTimeout(Timeout.ofSeconds(5)).setSocketTimeout(Timeout.ofSeconds(10)).build())
+                        .setMaxConnTotal(20).setMaxConnPerRoute(4)
+                        .build())
+                .setDefaultRequestConfig(RequestConfig.custom().setResponseTimeout(Timeout.ofSeconds(10)).build())
+                .disableRedirectHandling()
+                .disableAutomaticRetries()
+                .disableCookieManagement()
+                .build();
+    }
+
+    @PreDestroy
+    void closeHttp() throws java.io.IOException {
+        http.close();
+    }
+
+    /**
+     * Resolves a webhook host and refuses the WHOLE answer if any address is internal. Because the
+     * HTTP client connects only to addresses returned from here, a rebinding DNS server gets no second
+     * chance. Public so the SSRF tests can feed it hostile answers directly.
+     */
+    public static final class PublicOnlyDnsResolver implements DnsResolver {
+        private final DnsResolver delegate;
+        private final boolean allowPrivate;
+
+        public PublicOnlyDnsResolver(DnsResolver delegate, boolean allowPrivate) {
+            this.delegate = delegate;
+            this.allowPrivate = allowPrivate;
+        }
+
+        @Override
+        public InetAddress[] resolve(String host) throws UnknownHostException {
+            InetAddress[] addrs = delegate.resolve(host);
+            if (!allowPrivate) {
+                for (InetAddress a : addrs) {
+                    if (isInternal(a)) throw new UnknownHostException("Blocked: " + host + " resolves to a non-public address");
+                }
+            }
+            return addrs;
+        }
+
+        @Override
+        public String resolveCanonicalHostname(String host) throws UnknownHostException {
+            return delegate.resolveCanonicalHostname(host);
+        }
     }
 
     // ------------------------------------------------------------- management
@@ -234,29 +295,25 @@ public class WebhookService {
         Integer code = null;
         String error = null;
         try {
-            validateUrl(r.url(), false); // re-check at send time: DNS may have changed since creation
+            validateUrl(r.url(), false); // scheme/host/credentials; the address itself is vetted by PublicOnlyDnsResolver
             String secret = new String(crypto.decrypt(r.secretEnc(), AAD + ":" + r.webhookId()), StandardCharsets.UTF_8);
             String body = "slack".equals(r.format())
                     ? toJson(SlackMessage.render(json.readTree(r.payload()), r.project(), r.environment(), appOrigin))
                     : r.payload();
             long t = Instant.now().getEpochSecond();
-            HttpRequest req = HttpRequest.newBuilder(URI.create(r.url()))
-                    .timeout(Duration.ofSeconds(10))
-                    .header("Content-Type", "application/json")
-                    .header("User-Agent", "KeyVault-Webhooks/2.1")
-                    .header("X-KeyVault-Event", r.event())
-                    .header("X-KeyVault-Delivery", deliveryId.toString())
-                    .header("X-KeyVault-Signature", "t=" + t + ",v1=" + sign(secret, t, body))
-                    .POST(HttpRequest.BodyPublishers.ofString(body))
-                    .build();
-            HttpResponse<Void> res = http.send(req, HttpResponse.BodyHandlers.discarding());
-            code = res.statusCode();
+            HttpPost req = new HttpPost(URI.create(r.url()));
+            req.setHeader("User-Agent", "KeyVault-Webhooks/2.2");
+            req.setHeader("X-KeyVault-Event", r.event());
+            req.setHeader("X-KeyVault-Delivery", deliveryId.toString());
+            req.setHeader("X-KeyVault-Signature", "t=" + t + ",v1=" + sign(secret, t, body));
+            req.setEntity(new StringEntity(body, ContentType.APPLICATION_JSON));
+            code = http.execute(req, res -> {
+                EntityUtils.consume(res.getEntity()); // never read or store the receiver's body
+                return res.getCode();
+            });
             if (code < 200 || code >= 300) error = "Endpoint returned HTTP " + code;
         } catch (ApiException e) {
             error = e.getMessage();
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            error = "Interrupted";
         } catch (Exception e) {
             error = e.getClass().getSimpleName() + (e.getMessage() == null ? "" : ": " + e.getMessage());
         }
@@ -304,13 +361,12 @@ public class WebhookService {
         if (!scheme.equals("https") && !(scheme.equals("http") && allowHttp)) throw ApiException.badRequest("Webhook URLs must use https://");
         if (u.getHost() == null || u.getRawUserInfo() != null) throw ApiException.badRequest("Invalid webhook host");
         if (url.length() > 2048) throw ApiException.badRequest("URL too long");
-        if (allowPrivate) return;
+        if (allowPrivate || !atCreation) return; // at send time the pinned resolver does the address check
         InetAddress[] addrs;
         try {
             addrs = InetAddress.getAllByName(u.getHost());
         } catch (UnknownHostException e) {
-            if (atCreation) throw ApiException.badRequest("Could not resolve " + u.getHost());
-            throw new ApiException(org.springframework.http.HttpStatus.BAD_GATEWAY, "dns", "Could not resolve host");
+            throw ApiException.badRequest("Could not resolve " + u.getHost());
         }
         for (InetAddress a : addrs) {
             if (isInternal(a)) throw ApiException.badRequest("Webhook URLs must point to a public address");
@@ -325,7 +381,18 @@ public class WebhookService {
             return x == 0 || x == 10 || (x == 100 && y >= 64 && y <= 127) || (x == 169 && y == 254) || (x == 172 && y >= 16 && y <= 31)
                     || (x == 192 && y == 168) || (x == 198 && (y == 18 || y == 19)) || x >= 224;
         }
-        if (a instanceof Inet6Address) return (b[0] & 0xfe) == 0xfc; // fc00::/7 unique-local
+        if (a instanceof Inet6Address) {
+            if ((b[0] & 0xfe) == 0xfc) return true;                                  // fc00::/7 unique-local
+            // FIX #6: IPv6 forms that smuggle an IPv4 address (and so could reach 127/8, 10/8, 169.254/16 ...).
+            // They are almost never legitimate webhook targets, so block the prefixes outright.
+            if (b[0] == 0x20 && b[1] == 0x02) return true;                           // 2002::/16 6to4
+            if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0 && b[3] == 0) return true; // 2001::/32 Teredo
+            if (b[0] == 0x00 && b[1] == 0x64 && (b[2] & 0xff) == 0xff && b[3] == (byte) 0x9b) return true; // 64:ff9b::/96 + /48 NAT64
+            boolean firstTenZero = true;
+            for (int i = 0; i < 10; i++) firstTenZero &= b[i] == 0;
+            if (firstTenZero) return true;                                           // ::/96 v4-compatible and ::ffff:0:0/96 v4-mapped
+            return false;
+        }
         return false;
     }
 

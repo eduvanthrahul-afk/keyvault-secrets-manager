@@ -2,10 +2,6 @@ package dev.keyvault.web;
 
 import dev.keyvault.auth.SessionService;
 import dev.keyvault.config.KeyVaultProperties;
-import jakarta.servlet.FilterChain;
-import jakarta.servlet.ServletException;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -57,21 +53,13 @@ public class WebConfig implements WebMvcConfigurer {
                 });
     }
 
-    /** Rejects oversized request bodies before they are buffered (largest legit payload: key rotation). */
+    /** Largest legitimate payload is a key rotation of a big environment with full history. */
+    public static final long MAX_BODY_BYTES = 8L * 1024 * 1024;
+
+    /** Rejects oversized request bodies, including chunked ones (see {@link RequestSizeLimitFilter}). */
     @Bean
     FilterRegistrationBean<OncePerRequestFilter> bodyLimit() {
-        long max = 8L * 1024 * 1024;
-        var bean = new FilterRegistrationBean<OncePerRequestFilter>(new OncePerRequestFilter() {
-            @Override
-            protected void doFilterInternal(HttpServletRequest req, HttpServletResponse res, FilterChain chain)
-                    throws ServletException, IOException {
-                if (req.getContentLengthLong() > max) {
-                    res.sendError(413, "Payload too large");
-                    return;
-                }
-                chain.doFilter(req, res);
-            }
-        });
+        var bean = new FilterRegistrationBean<OncePerRequestFilter>(new RequestSizeLimitFilter(MAX_BODY_BYTES));
         bean.setOrder(Ordered.HIGHEST_PRECEDENCE);
         return bean;
     }
@@ -106,7 +94,12 @@ public class WebConfig implements WebMvcConfigurer {
         void purge() {
             int s = sessions.purgeExpired();
             int sends = db.sql("DELETE FROM sends WHERE expires_at < now() - interval '1 day'").update();
-            if (s + sends > 0) log.info("Housekeeping purged {} sessions and {} share links", s, sends);
+            // FIX #10 (retention): finished webhook deliveries are operational logs, not audit records.
+            // Keep 30 days for debugging; pending ones are never touched. (audit_events are kept forever on purpose.)
+            int deliveries = db.sql("DELETE FROM webhook_deliveries WHERE status <> 'PENDING' AND created_at < now() - interval '30 days'").update();
+            if (s + sends + deliveries > 0) {
+                log.info("Housekeeping purged {} sessions, {} share links, {} webhook deliveries", s, sends, deliveries);
+            }
         }
     }
 }

@@ -168,6 +168,7 @@ export function VerifyBadge({ verify }: { verify: () => Promise<VerifyResult> })
       {res && (res.valid
         ? <span className="badge ok"><Icon name="check" size={12} /> {res.eventsChecked} events verified</span>
         : <span className="badge danger"><Icon name="alert" size={12} /> Chain broken at event #{res.firstBrokenIndex}</span>)}
+      {res && res.valid && !res.signed && <span className="badge brass" title="This chain predates signed heads; it is signed on the next recorded event">unsigned head</span>}
       {res && <span className="xs faint code" title="Write this down to detect future rewrites">head {res.headHash.slice(0, 12)}…</span>}
       <Button size="sm" busy={busy} onClick={async () => { setBusy(true); try { setRes(await verify()); } finally { setBusy(false); } }}>
         <Icon name="shield" /> Verify integrity

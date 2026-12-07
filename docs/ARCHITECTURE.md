@@ -141,7 +141,7 @@ Needs: one container (Java 21, about 300 MB RAM), PostgreSQL 14+, HTTPS.
 | `DATABASE_USERNAME` / `DATABASE_PASSWORD` | DB credentials |
 | `KEYVAULT_SERVER_KEY` | `openssl rand -base64 32` |
 | `KEYVAULT_APP_ORIGIN` | public URL, e.g. `https://keyvault.example.com` |
-| `FORWARD_HEADERS_STRATEGY` | `framework` behind a trusted proxy (most PaaS), else `none` |
+| `FORWARD_HEADERS_STRATEGY` | `native` behind a trusted proxy (Caddy, most PaaS), else `none`. Never `framework` (see `docs/FIXES.md` #5) |
 | `KEYVAULT_REGISTRATION_ENABLED` | `false` for a private instance |
 
 Free combination: a Docker-capable free web service (Render, Koyeb, Fly.io) and a free PostgreSQL (Neon or Supabase). Health check path: `/actuator/health`.
