@@ -91,12 +91,14 @@ test('health check and environment compare catch real mistakes', async ({ page }
   await importEnv(page, 'DB_PASSWORD=same-password-everywhere\nREDIS_URL=redis://localhost:6379\n', 2);
   await expect(page.getByText('REDIS_URL')).toBeVisible();
 
-  await page.getByRole('link', { name: 'Health' }).click();
+  await page.getByRole('button', { name: 'More sections' }).click();
+  await page.getByRole('menuitem', { name: 'Health' }).click();
   await expect(page.getByText('Stripe live secret key found in Development.')).toBeVisible();
   await expect(page.getByText('Same value as in Production.')).toBeVisible();
   await expect(page.getByText('Points at localhost in production.')).toBeVisible();
 
-  await page.getByRole('link', { name: 'Compare' }).click();
+  await page.getByRole('button', { name: 'More sections' }).click();
+  await page.getByRole('menuitem', { name: 'Compare' }).click();
   await expect(page.getByText(/missing somewhere/)).toBeVisible();
   await expect(page.locator('tr', { hasText: 'REDIS_URL' }).getByText('Missing', { exact: true })).toBeVisible();
 });

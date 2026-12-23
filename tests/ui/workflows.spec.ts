@@ -81,7 +81,8 @@ test('webhook test delivery reaches a local endpoint with a signature', async ({
   try {
     const { page } = await newUser(browser, 'Ops');
     await createProject(page, 'deploys');
-    await page.getByRole('link', { name: 'Webhooks' }).click();
+    await page.getByRole('button', { name: 'More sections' }).click();
+    await page.getByRole('menuitem', { name: 'Webhooks' }).click();
     await page.getByRole('button', { name: 'Add webhook' }).click();
     await page.getByRole('button', { name: 'Custom endpoint (signed JSON)' }).click();
     await page.getByLabel('Endpoint URL').fill(`http://127.0.0.1:${port}/hook`);

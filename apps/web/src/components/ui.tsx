@@ -45,6 +45,8 @@ const paths: Record<string, ReactNode> = {
   moon: <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z" />,
   monitor: <><rect x="2" y="4" width="20" height="13" rx="2" /><path d="M8 21h8M12 17v4" /></>,
   chevron: <path d="m9 6 6 6-6 6" />,
+  chevronDown: <path d="m6 9 6 6 6-6" />,
+  more: <><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></>,
   github: <path d="M9 19c-4.3 1.4-4.3-2.5-6-3m12 5v-3.5c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.2 4.2 0 0 0-.1-3.2s-1.1-.3-3.5 1.3a12.3 12.3 0 0 0-6.2 0C6.5 2.8 5.4 3.1 5.4 3.1a4.2 4.2 0 0 0-.1 3.2A4.6 4.6 0 0 0 4 9.5c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V21" />,
   fingerprint: <><path d="M12 11v3a8 8 0 0 1-1 4M8.5 16.5a12 12 0 0 0 .5-4.5 3 3 0 0 1 6 0c0 1.3-.1 2.6-.3 3.8M17.3 18.8A21 21 0 0 0 18 12a6 6 0 0 0-11.5-2.4M5 15.4A13 13 0 0 0 6 12" /></>,
   diff: <><path d="M12 3v14M5 10h14M5 21h14" /></>,
@@ -77,6 +79,62 @@ export function Button({ variant = 'default', size, busy, block, className, chil
       {busy && <span className="spinner" aria-hidden="true" />}
       {children}
     </button>
+  );
+}
+
+// ---------------------------------------------------------------- menu
+
+/**
+ * Small dropdown: a trigger button plus a popover of items. The popover is
+ * position: fixed so it is not clipped by scrolling parents such as .tabs.
+ */
+export function Menu({ trigger, label, triggerClassName = 'btn sm', align = 'end', children }: {
+  trigger: ReactNode;
+  label: string;
+  triggerClassName?: string;
+  align?: 'start' | 'end';
+  children: (close: () => void) => ReactNode;
+}) {
+  const [pos, setPos] = useState<{ top: number; left?: number; right?: number } | null>(null);
+  const wrap = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  const close = useCallback(() => setPos(null), []);
+  const open = () => {
+    const r = btn.current!.getBoundingClientRect();
+    setPos(align === 'end' ? { top: r.bottom + 6, right: window.innerWidth - r.right } : { top: r.bottom + 6, left: r.left });
+  };
+  useEffect(() => {
+    if (!pos) return;
+    wrap.current?.querySelector<HTMLElement>('[role=menuitem]')?.focus();
+    const onDown = (e: MouseEvent) => { if (!wrap.current?.contains(e.target as Node)) close(); };
+    const onKey = (e: KeyboardEvent) => {
+      const items = Array.from(wrap.current?.querySelectorAll<HTMLElement>('[role=menuitem]') ?? []);
+      const i = items.indexOf(document.activeElement as HTMLElement);
+      if (e.key === 'Escape') { e.stopPropagation(); close(); btn.current?.focus(); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length]?.focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length]?.focus(); }
+      else if (e.key === 'Tab') close();
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey, true);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey, true);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [pos, close]);
+  return (
+    <div className="menu-wrap" ref={wrap}>
+      <button ref={btn} type="button" className={triggerClassName} aria-haspopup="menu" aria-expanded={!!pos} aria-controls={pos ? id : undefined}
+        aria-label={label} title={label} onClick={() => (pos ? close() : open())}>
+        {trigger}
+      </button>
+      {pos && <div id={id} className="menu" role="menu" aria-label={label} style={pos} onClick={close}>{children(close)}</div>}
+    </div>
   );
 }
 

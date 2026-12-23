@@ -13,7 +13,7 @@ import {
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { Button, CopyButton, Field, Icon, Modal, SkeletonRows, Spinner, anyDialogOpen, copySecret, downloadText, errorMessage, formatDate, isTyping, timeAgo, useToast } from '../components/ui';
+import { Button, CopyButton, Field, Icon, Menu, Modal, SkeletonRows, Spinner, anyDialogOpen, copySecret, downloadText, errorMessage, formatDate, isTyping, timeAgo, useToast } from '../components/ui';
 import { api, atLeast, type ChangeItemInput, type EnvironmentView, type Role, type SecretView } from '../lib/api';
 import { useVault } from '../lib/vault';
 import { useProject } from './Project';
@@ -264,6 +264,7 @@ function EnvironmentSecrets({ env }: { env: EnvironmentView }) {
 
   return (
     <div className="panel">
+      {(q.isLoading || rows.length > 0) && (
       <div className="panel-head">
         <label className="filter">
           <span className="sr-only">Filter secrets</span>
@@ -272,16 +273,39 @@ function EnvironmentSecrets({ env }: { env: EnvironmentView }) {
             onKeyDown={(e) => { if (e.key === 'Escape') { setFilter(''); (e.target as HTMLInputElement).blur(); } }} />
           {!filter && <span className="kbd" style={{ position: 'absolute', right: 8, top: '50%', translate: '0 -50%' }}>/</span>}
         </label>
-        <div className="row wrap">
-          <Button size="sm" variant="ghost" onClick={() => setRevealAll((v) => !v)} title="Reveal all values for 30 seconds (r)">
-            <Icon name={revealAll ? 'eyeOff' : 'eye'} /> {revealAll ? 'Hide all' : 'Reveal all'}
-          </Button>
-          <CopyButton value={() => asDotenv()} label="Copy .env" secret />
-          <Button size="sm" onClick={() => downloadText(`${project.name}.${env.slug}.env`, asDotenv())}><Icon name="download" /> Export</Button>
-          {canWrite && <Button size="sm" onClick={() => { setImportText(''); setImporting(true); }} title="Import a .env file (i), or paste one anywhere"><Icon name="upload" /> Import</Button>}
-          {canWrite && <Button size="sm" variant="primary" onClick={() => setEditing('new')} title="Add secret (n)"><Icon name="plus" /> {propose ? 'Propose secret' : 'Add secret'}</Button>}
+        <div className="row wrap" style={{ gap: 6 }}>
+          {rows.length > 0 && (
+            <>
+              <Button size="icon" variant="ghost" onClick={() => setRevealAll((v) => !v)} aria-pressed={revealAll}
+                aria-label={revealAll ? 'Hide all values' : 'Reveal all values for 30 seconds'} title={`${revealAll ? 'Hide all values' : 'Reveal all values for 30 seconds'} (r)`}>
+                <Icon name={revealAll ? 'eyeOff' : 'eye'} />
+              </Button>
+              <Menu label="More actions" triggerClassName="btn sm icon ghost" trigger={<Icon name="more" />}>
+                {() => (
+                  <>
+                    <button type="button" role="menuitem" className="menu-item" onClick={async () => {
+                      try { await copySecret(asDotenv()); toast('Copied .env to clipboard (clears in 30s)'); } catch (e) { toast((e as Error).message || 'Copy failed', 'error'); }
+                    }}><Icon name="copy" /> Copy as .env</button>
+                    <button type="button" role="menuitem" className="menu-item" onClick={() => downloadText(`${project.name}.${env.slug}.env`, asDotenv())}>
+                      <Icon name="download" /> Download .env file
+                    </button>
+                    {canWrite && (
+                      <>
+                        <div className="menu-sep" role="separator" />
+                        <button type="button" role="menuitem" className="menu-item" onClick={() => { setImportText(''); setImporting(true); }}>
+                          <Icon name="upload" /> Import .env…
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+              </Menu>
+            </>
+          )}
+          {canWrite && rows.length > 0 && <Button size="sm" variant="primary" onClick={() => setEditing('new')} title="Add secret (n)"><Icon name="plus" /> {propose ? 'Propose secret' : 'Add secret'}</Button>}
         </div>
       </div>
+      )}
 
       {env.protected && (
         <div className="notice" style={{ margin: 16, marginBottom: 0 }}>
