@@ -1,7 +1,6 @@
 # Security review fixes: what was wrong, why, and how it was fixed
 
-This document goes with the `fix/security-review` branch. Every flaw found in the review has a
-section that answers the same questions, so you can learn the underlying idea and not just the patch:
+Every flaw found in KeyVault's own security reviews has a section that answers the same questions, so you can learn the underlying idea and not just the patch:
 
 1. **The flaw**: what the code did.
 2. **The attack**: a concrete way someone could abuse it.
@@ -11,8 +10,12 @@ section that answers the same questions, so you can learn the underlying idea an
 6. **How it's tested**: the test that reproduces the attack.
 7. **What's left**: residual risk and further hardening.
 
-Every fix has a test that **fails on the old code and passes on the new code**. For #1 and #2 this was
-checked by reverting the fix and re-running the tests. Search the code for `FIX #n` to find each change.
+Fixes come with tests that reproduce the problem. For #1 and #2 this was checked by reverting the fix and
+re-running the tests; #11, #12, #14 and #15 were reproduced on the old code before being fixed. For #1 to #10,
+search the code for `FIX #n` to find each change.
+
+**#11 to #15 are on `main` but not in the v2.0.0 release.** See "Upgrading from 2.0" in the README. These were
+internal reviews: KeyVault has not had an independent security audit.
 
 | # | Flaw | Severity | Status |
 |---|------|----------|--------|
@@ -26,6 +29,11 @@ checked by reverting the fix and re-running the tests. Search the code for `FIX 
 | 8 | Any user can check whether an email has an account | Low | Mitigated |
 | 9 | Audit chain can be rewritten by someone with DB access | Low/Medium | Mitigated |
 | 10 | Smaller items (retention, CLI token, Caddy, and others) | Low | Mixed, see section |
+| 11 | A hacked server could plant its own environment key | High | Fixed (old grants need one confirmation) |
+| 12 | A hacked server could serve an old secret value | Medium | Fixed in the browser, partly in the CLI |
+| 13 | Teammates' keys were only checked when they were added | High | Fixed |
+| 14 | `.env` import swallowed lines after a quoted value with a comment | Medium (data loss) | Fixed |
+| 15 | `.env` export changed values containing backslashes | Medium (data corruption) | Fixed |
 
 ---
 
@@ -398,6 +406,117 @@ build hashes so users can verify the served bundle (Meta's "Code Verify" pattern
 
 ---
 
+## 11. A hacked server could plant its own environment key
+
+**The flaw.** Environment keys were shared as anonymous sealed boxes (`kv1s.`). Sealing needs only the
+recipient's **public** key, so opening a box proves it was meant for you, not who made it.
+
+**The attack.** A compromised server generates its own environment key, seals it to your public key, and
+returns it in place of the real one. Your browser opens it without complaint, and everything you save from
+then on is encrypted under a key the server knows. No cryptography is broken, yet zero knowledge is gone.
+
+**The concept.** *Encryption is not authentication.* "Only I can read this" and "this came from Alice" are
+separate guarantees, and a key-sharing scheme needs both.
+
+**Mitigation options.**
+
+| Option | Notes |
+|---|---|
+| Mix the sender's private key into the sealed box (as in libsodium `crypto_box` or Noise) | Works with the X25519 keys users already have. **Chosen** |
+| Sign each grant with Ed25519 | Also gives third-party proof, but every existing user would need a second key pair |
+
+**What we did.** New grants (`kv2s.`, `sealFrom` / `openSealedFrom` in `packages/crypto/src/primitives.ts`)
+derive the key from two exchanges: an ephemeral one and the sender's own. They are also bound to the project,
+environment and key version. The web app only uses a key sent by you or by someone you verified (#13). For
+anything else, `KeyTrust.tsx` replaces the project page until you confirm the sender.
+
+**Tested by.** `refuses an environment key planted by the server` (crypto), and `an environment key planted by the
+server is not used` (browser test that rewrites the API responses).
+
+**What's left.** Grants made before this change can't prove their sender, so each member confirms them once per
+project. That step relies on the user's judgement. Someone who steals *your* private key can also forge
+grants addressed to you, but they could already read everything shared with you.
+
+---
+
+## 12. A hacked server could serve an old secret value
+
+**The flaw.** A secret's ciphertext was bound to its project, environment, id and field, but not its version.
+
+**The attack.** You rotate a leaked API key. The server keeps returning the old ciphertext, labelled as the
+current version. It decrypts cleanly, and you keep using the leaked key.
+
+**The concept: replay / rollback.** Authenticated encryption proves data is *genuine*, not that it's
+*current*. Freshness needs a version inside the authenticated data **and** a reader who remembers the last one.
+
+**What we did.** Both halves:
+
+- `kv2.` ciphertext includes the version in its associated data, so an old value relabelled as new fails to decrypt.
+- `apps/web/src/lib/freshness.ts` remembers the highest version seen in this browser (ids and counters only).
+  An older one is hidden with a warning. After a genuine database restore, the user can accept it.
+- Rollback changed as a result: the server can no longer copy old ciphertext forward, so the browser
+  re-encrypts the old value as the new version. Key rotation refuses to re-encrypt a rolled-back secret.
+
+**Tested by.** `binds ciphertext to its version` (crypto) and `an old secret value replayed by the server is refused`
+(browser), which covers replay, relabelling and the restore path.
+
+**What's left.** A new browser and the CLI have no memory, so they can still be shown an old value with its
+old version number. A server can also leave secrets out. Closing this needs a record outside the server.
+Secrets written before this change get the binding when next saved or when the environment key is rotated.
+
+---
+
+## 13. Teammates' keys were only checked when they were added
+
+**The flaw.** The app asked you to compare a teammate's fingerprint when adding them, then forgot the answer.
+Later grants and key rotations used whatever public key the server returned.
+
+**The attack.** You verify Bob in January. In March the server swaps his public key for its own. The next time
+you rotate a key, your browser seals the new one to the attacker.
+
+**The concept: key pinning.** SSH's `known_hosts` works the same way: verify once, remember, and refuse if it changes.
+
+**What we did.** Verified keys go into a keyring encrypted under your account key (`V6__keyring.sql`), so the
+server can store it but can't add to it. Grants and rotations check it first. A changed key is always
+refused, with no "accept anyway" button, because a KeyVault user's key never changes.
+
+**Tested by.** `keyring round-trips and cannot be forged` (crypto), `a member whose key changes after verification
+cannot be given access` (browser), and `confirmingOwnGrantAndKeyring` (API).
+
+**What's left.** The server can withhold the keyring or return an older copy. You are then asked to verify
+again, which is a nuisance and a warning sign, but nothing is trusted silently.
+
+---
+
+## 14. `.env` import swallowed lines after a quoted value with a comment
+
+**The flaw.** In `API_KEY="abc" # production`, the parser didn't accept a comment after the closing quote. It kept
+looking for the end of the value and took the following lines with it.
+
+**Why it matters.** Imported secrets went missing or merged into one, and it might only show up at deploy time.
+
+**What we did.** `readQuoted` in `packages/crypto/src/vault.ts` accepts a closing quote followed by spaces or a
+comment. A stray or unclosed quote now stays on its own line and can't affect the next ones.
+
+**Tested by.** `a comment after a quoted value does not swallow the following lines` and `an unclosed or stray quote
+stays on its own line`.
+
+---
+
+## 15. `.env` export changed values containing backslashes
+
+**The flaw.** The exporter and the parser disagreed on escaping. `C:\new\path` was exported and re-imported with
+its `\n` turned into a line break.
+
+**The concept.** A writer and its reader are one contract, so test them together: `parse(write(x)) == x`.
+
+**What we did.** Such values are written in single quotes, where backslashes are literal. When double quotes are
+needed, backslashes are escaped, and unknown escapes such as `\U` are kept as written.
+
+**Tested by.** `round-trips awkward values unchanged`.
+
+---
+
 ## Should you use Caddy?
 
 You already do: `deploy/Caddyfile` with the `https` profile in `deploy/docker-compose.yml`. Keep it for self-hosting:
@@ -407,7 +526,7 @@ You already do: `deploy/Caddyfile` with the `https` profile in `deploy/docker-co
   configure `trusted_proxies`, which is exactly what #5 needs.
 - **Small config.** HTTP/3 is on by default.
 
-This branch adds `request_body max_size 8MB` (fix #7) and removes the `Server` header.
+It also sets `request_body max_size 8MB` (fix #7) and removes the `Server` header.
 
 **Don't** add Caddy to the Render deployment: Render already terminates TLS.
 

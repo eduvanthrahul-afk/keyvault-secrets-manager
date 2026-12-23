@@ -80,7 +80,7 @@ flowchart LR
 | Sessions | Opaque `__Host-` cookie, HttpOnly, Secure, SameSite=Strict; only its hash is stored |
 | Libraries | Audited `@noble/*` (same code in the browser and the CLI), `hash-wasm` |
 
-Read the full threat model, including the honest limitations, in **[docs/SECURITY.md](docs/SECURITY.md)**.
+Read the full threat model, including the honest limitations, in **[docs/SECURITY.md](docs/SECURITY.md)**. Every flaw found so far, with the attack, the fix and what's left, is in **[docs/FIXES.md](docs/FIXES.md)**. KeyVault has not had an independent security audit, so reviews are welcome.
 
 ## Tech stack
 
