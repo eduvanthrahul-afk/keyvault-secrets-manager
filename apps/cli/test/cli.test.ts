@@ -12,15 +12,15 @@ function fakeServer(tamper = false) {
   const envKey = generateEnvironmentKey();
   const st = createServiceToken(envKey, ref);
   const id1 = newId();
-  const s1 = encryptSecret(envKey, ref, id1, { name: 'DATABASE_URL', value: "postgres://u:p'w@db/app" });
+  const s1 = encryptSecret(envKey, ref, id1, { name: 'DATABASE_URL', value: "postgres://u:p'w@db/app" }, 1);
   const id2 = newId();
-  const s2 = encryptSecret(envKey, ref, id2, { name: 'API_KEY', value: 'abc' });
+  const s2 = encryptSecret(envKey, ref, id2, { name: 'API_KEY', value: 'abc' }, 3);
   let seenAuth = '';
   const impl = (async (_url: URL, init?: RequestInit) => {
     seenAuth = (init?.headers as Record<string, string>).Authorization!;
     return new Response(JSON.stringify({
       ...ref, environmentName: 'Production', keyVersion: 1, tokenId: st.tokenId, wrappedEnvKey: st.wrappedEnvKey,
-      secrets: [{ id: id1, ...s1 }, { id: tamper ? id1 : id2, ...s2 }],
+      secrets: [{ id: id1, version: 1, ...s1 }, { id: tamper ? id1 : id2, version: 3, ...s2 }],
     }), { status: 200 });
   }) as unknown as typeof fetch;
   return { token: st.token, impl, auth: () => seenAuth };

@@ -131,18 +131,15 @@ public class SecretService {
         EnvContext env = access.requireEnv(envId, p.userId(), Role.DEVELOPER, true);
         guardProtected(env);
         int currentKey = lockEnvironment(envId); // FIX #1, see update()
-        record Old(String nameIndex, String name, String value, String comment, int keyVersion) {}
-        Old old = db.sql("""
-                SELECT v.* FROM secret_versions v JOIN secrets s ON s.id = v.secret_id
-                WHERE v.secret_id = ? AND s.environment_id = ? AND v.version = ?
+        requireCurrentKey(currentKey, req.keyVersion());
+        boolean exists = db.sql("""
+                SELECT EXISTS(SELECT 1 FROM secret_versions v JOIN secrets s ON s.id = v.secret_id
+                  WHERE v.secret_id = ? AND s.environment_id = ? AND v.version = ?)
                 """)
-                .params(secretId, envId, req.toVersion())
-                .query((rs, i) -> new Old(rs.getString("name_index"), rs.getString("name_ciphertext"), rs.getString("value_ciphertext"),
-                        rs.getString("comment_ciphertext"), rs.getInt("key_version")))
-                .optional().orElseThrow(() -> ApiException.notFound("Version"));
-        requireCurrentKey(currentKey, old.keyVersion());
-        int newVersion = applyChange(p.userId(), envId, secretId, req.expectedVersion(), old.nameIndex(), old.name(), old.value(),
-                old.comment(), currentKey, "ROLLBACK");
+                .params(secretId, envId, req.toVersion()).query(Boolean.class).single();
+        if (!exists) throw ApiException.notFound("Version");
+        int newVersion = applyChange(p.userId(), envId, secretId, req.expectedVersion(), req.nameIndex(), req.nameCiphertext(),
+                req.valueCiphertext(), req.commentCiphertext(), currentKey, "ROLLBACK");
         audit.record(Event.of(actor(p), env.projectId(), "secret.rolled_back").target("secret", secretId)
                 .details(Map.of("environment", envId.toString(), "restoredVersion", req.toVersion(), "version", newVersion)));
         webhooks.enqueue(env.projectId(), envId, "secret.rolled_back", Map.of("secretIds", List.of(secretId.toString()), "version", newVersion, "actor", p.email()));

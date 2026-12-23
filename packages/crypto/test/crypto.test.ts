@@ -8,9 +8,11 @@ import {
   createSend,
   createServiceToken,
   decrypt,
+  decryptKeyring,
   decryptSecret,
   deriveLoginKeys,
   encrypt,
+  encryptKeyring,
   encryptSecret,
   fingerprint,
   fromBase32,
@@ -29,8 +31,10 @@ import {
   toBase32,
   toDotenv,
   unlockAccount,
+  UntrustedGrantError,
   unwrapEnvKey,
   unwrapServiceTokenEnvKey,
+  unwrapUnverifiedEnvKey,
   utf8,
   wrapEnvKeyForMember,
   type KdfParams,
@@ -159,36 +163,85 @@ describe('environment keys and secrets', () => {
     const owner = generateKeyPair();
     const member = generateKeyPair();
     const envKey = generateEnvironmentKey();
-    const wrapped = wrapEnvKeyForMember(envKey, b64.encode(member.publicKey), ref);
-    expect(unwrapEnvKey(member, wrapped, ref)).toEqual(envKey);
-    expect(() => unwrapEnvKey(owner, wrapped, ref)).toThrow();
+    const wrapped = wrapEnvKeyForMember(owner, envKey, b64.encode(member.publicKey), ref, 1);
+    const trusted = [b64.encode(owner.publicKey)];
+    expect(unwrapEnvKey(member, wrapped, ref, 1, trusted)).toEqual(envKey);
+    expect(() => unwrapEnvKey(generateKeyPair(), wrapped, ref, 1, trusted)).toThrow(/not addressed to you/);
     // a wrapped key cannot be replayed into another environment
-    expect(() => unwrapEnvKey(member, wrapped, { ...ref, environmentId: newId() })).toThrow();
+    expect(() => unwrapEnvKey(member, wrapped, { ...ref, environmentId: newId() }, 1, trusted)).toThrow(/Could not open/);
+    // nor served as a newer key version
+    expect(() => unwrapEnvKey(member, wrapped, ref, 2, trusted)).toThrow(/Could not open/);
+  });
+
+  it('refuses an environment key planted by the server', () => {
+    const alice = generateKeyPair();
+    const me = generateKeyPair();
+    const server = generateKeyPair();
+    const trusted = [b64.encode(alice.publicKey)];
+    const planted = generateEnvironmentKey();
+    const mine = b64.encode(me.publicKey);
+    // sealed honestly by a stranger, and in the old anonymous format
+    expect(() => unwrapEnvKey(me, wrapEnvKeyForMember(server, planted, mine, ref, 1), ref, 1, trusted)).toThrow(UntrustedGrantError);
+    const anonymous = seal(me.publicKey, planted, context('env-key', ref.projectId, ref.environmentId));
+    expect(() => unwrapEnvKey(me, anonymous, ref, 1, trusted)).toThrow(UntrustedGrantError);
+    expect(unwrapUnverifiedEnvKey(me, anonymous, ref, 1)).toEqual(planted);
+    // claiming to be Alice, or me, without the private key
+    for (const victim of [alice, me]) {
+      const forged = wrapEnvKeyForMember({ privateKey: server.privateKey, publicKey: victim.publicKey }, planted, mine, ref, 1);
+      expect(() => unwrapEnvKey(me, forged, ref, 1, trusted)).toThrow(/forged/);
+    }
+    // my own grants need no trust list
+    expect(unwrapEnvKey(me, wrapEnvKeyForMember(me, planted, mine, ref, 3), ref, 3)).toEqual(planted);
+  });
+
+  it('keyring round-trips and cannot be forged', () => {
+    const k = generateKey();
+    const ring = { [newId()]: b64.encode(generateKeyPair().publicKey) };
+    expect(decryptKeyring(k, encryptKeyring(k, ring))).toEqual(ring);
+    expect(() => decryptKeyring(k, encryptKeyring(generateKey(), ring))).toThrow();
+  });
+
+  it('binds ciphertext to its version', () => {
+    const k = generateEnvironmentKey();
+    const id = newId();
+    const v1 = encryptSecret(k, ref, id, { name: 'A', value: 'old' }, 1);
+    expect(decryptSecret(k, ref, id, { ...v1, version: 1 }).value).toBe('old');
+    expect(() => decryptSecret(k, ref, id, { ...v1, version: 2 })).toThrow(/Decryption failed/);
+  });
+
+  it('still reads secrets written before versions were bound, but never mixes formats', () => {
+    const k = generateEnvironmentKey();
+    const id = newId();
+    const old = (field: string, text: string) => encrypt(k, utf8(text), context('secret', ref.projectId, ref.environmentId, id, field));
+    const legacy = { nameCiphertext: old('name', 'A'), valueCiphertext: old('value', 'x'), commentCiphertext: null, version: 4 };
+    expect(decryptSecret(k, ref, id, legacy)).toEqual({ name: 'A', value: 'x', comment: '' });
+    const now = encryptSecret(k, ref, id, { name: 'A', value: 'y' }, 5);
+    expect(() => decryptSecret(k, ref, id, { ...now, valueCiphertext: legacy.valueCiphertext, version: 5 })).toThrow();
   });
 
   it('encrypts secrets bound to their slot', () => {
     const envKey = generateEnvironmentKey();
     const id = newId();
-    const ct = encryptSecret(envKey, ref, id, { name: 'STRIPE_KEY', value: 'sk_live_123', comment: 'billing' });
-    expect(decryptSecret(envKey, ref, id, ct)).toEqual({ name: 'STRIPE_KEY', value: 'sk_live_123', comment: 'billing' });
+    const ct = encryptSecret(envKey, ref, id, { name: 'STRIPE_KEY', value: 'sk_live_123', comment: 'billing' }, 1);
+    expect(decryptSecret(envKey, ref, id, { ...ct, version: 1 })).toEqual({ name: 'STRIPE_KEY', value: 'sk_live_123', comment: 'billing' });
     // server swaps value ciphertext onto another secret id → must fail
-    expect(() => decryptSecret(envKey, ref, newId(), ct)).toThrow();
+    expect(() => decryptSecret(envKey, ref, newId(), { ...ct, version: 1 })).toThrow();
     // server swaps value into name field → must fail
-    expect(() => decryptSecret(envKey, ref, id, { ...ct, nameCiphertext: ct.valueCiphertext })).toThrow();
+    expect(() => decryptSecret(envKey, ref, id, { ...ct, nameCiphertext: ct.valueCiphertext, version: 1 })).toThrow();
   });
 
   it('blind index is deterministic per env and hides the name', () => {
     const k1 = generateEnvironmentKey();
-    const a = encryptSecret(k1, ref, newId(), { name: 'DB_URL', value: 'x' });
-    const b = encryptSecret(k1, ref, newId(), { name: 'DB_URL', value: 'y' });
-    const c = encryptSecret(generateEnvironmentKey(), ref, newId(), { name: 'DB_URL', value: 'x' });
+    const a = encryptSecret(k1, ref, newId(), { name: 'DB_URL', value: 'x' }, 1);
+    const b = encryptSecret(k1, ref, newId(), { name: 'DB_URL', value: 'y' }, 1);
+    const c = encryptSecret(generateEnvironmentKey(), ref, newId(), { name: 'DB_URL', value: 'x' }, 1);
     expect(a.nameIndex).toBe(b.nameIndex);
     expect(a.nameIndex).not.toBe(c.nameIndex);
     expect(a.nameIndex).not.toContain('DB_URL');
   });
 
   it('validates secret names', () => {
-    expect(() => encryptSecret(generateEnvironmentKey(), ref, newId(), { name: '1BAD-NAME', value: '' })).toThrow();
+    expect(() => encryptSecret(generateEnvironmentKey(), ref, newId(), { name: '1BAD-NAME', value: '' }, 1)).toThrow();
   });
 });
 
@@ -231,5 +284,22 @@ describe('dotenv', () => {
       { name: 'E', value: 'line1\nline2' },
     ]);
     expect(parseDotenv(toDotenv(parsed))).toEqual(parsed);
+  });
+
+  it('a comment after a quoted value does not swallow the following lines', () => {
+    expect(parseDotenv('A="one" # note\nB=two\nC=\'x\' #y\nD=3')).toEqual([
+      { name: 'A', value: 'one' }, { name: 'B', value: 'two' }, { name: 'C', value: 'x' }, { name: 'D', value: '3' },
+    ]);
+  });
+  it('an unclosed or stray quote stays on its own line', () => {
+    expect(parseDotenv('A="oops\nB=2\nC="x"y\nD=4').map((s) => [s.name, s.value])).toEqual([['A', '"oops'], ['B', '2'], ['C', '"x"y'], ['D', '4']]);
+  });
+  it('reads multi-line and empty values', () => {
+    expect(parseDotenv('K="-----BEGIN\nabc\n-----END"\nE=\nF= # none\nG=#fff').map((s) => s.value)).toEqual(['-----BEGIN\nabc\n-----END', '', '', '#fff']);
+  });
+  it('round-trips awkward values unchanged', () => {
+    const values = ['C:\\new\\path', '\\', 'a\\', '\\n', '"', "'", `"'`, `it's "C:\\new"`, 'l1\nl2\\n', 'a\r\nb', ' pad ', '', '#x', 'a#b', '{"k":"v\\n"}', "'q'", '"q"', 'x"\nB=2'];
+    const secrets = values.map((value, i) => ({ name: `V${i}`, value }));
+    expect(parseDotenv(toDotenv(secrets))).toEqual(secrets);
   });
 });

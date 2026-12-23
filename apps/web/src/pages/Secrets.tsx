@@ -14,14 +14,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Button, CopyButton, Field, Icon, Menu, Modal, SkeletonRows, Spinner, anyDialogOpen, copySecret, downloadText, errorMessage, formatDate, isTyping, timeAgo, useToast } from '../components/ui';
-import { api, atLeast, type ChangeItemInput, type EnvironmentView, type Role, type SecretView } from '../lib/api';
-import { useVault } from '../lib/vault';
+import { api, atLeast, type ChangeItemInput, type EnvironmentView, type Role } from '../lib/api';
+import { forget } from '../lib/freshness';
+import { useVault, type OpenedSecret } from '../lib/vault';
 import { useProject } from './Project';
 
-interface Row {
-  view: SecretView;
-  plain: SecretPlaintext | null; // null → failed authentication (tampered or wrong key)
-}
+type Row = OpenedSecret;
 
 export function Secrets() {
   const { project } = useProject();
@@ -63,6 +61,7 @@ function EnvironmentSecrets({ env }: { env: EnvironmentView }) {
   const ref: EnvRef = { projectId: project.id, environmentId: env.id };
   const canWrite = atLeast(project.role, 'DEVELOPER');
   const propose = mustPropose(project.role, env);
+  const [accepted, setAccepted] = useState(0); // bumped when the user accepts restored data
   const [filter, setFilter] = useState('');
   const [revealed, setRevealed] = useState<Set<string>>(new Set());
   const [revealAll, setRevealAll] = useState(false);
@@ -83,16 +82,17 @@ function EnvironmentSecrets({ env }: { env: EnvironmentView }) {
 
   const rows: Row[] = useMemo(() => {
     if (!q.data) return [];
-    const key = vault.envKey(project.id, env);
-    return q.data.secrets.map((s) => {
-      try {
-        return { view: s, plain: decryptSecret(key, ref, s.id, s) };
-      } catch {
-        return { view: s, plain: null };
-      }
-    });
+    return vault.openSecrets(project.id, env, q.data.secrets);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q.data, env.id, env.grantKeyVersion]);
+  }, [q.data, env.id, env.grantKeyVersion, accepted]);
+
+  // A stale cache (say, an edit in another tab) can look like a rollback, so ask the server again before alarming.
+  const old = rows.filter((r) => r.old).length;
+  const recheckedOld = useRef(false);
+  const refetchSecrets = q.refetch;
+  useEffect(() => {
+    if (old > 0 && !recheckedOld.current) { recheckedOld.current = true; void refetchSecrets(); }
+  }, [old, refetchSecrets]);
 
   const resolved = useMemo(() => resolveReferences(rows.filter((r) => r.plain).map((r) => r.plain!)), [rows]);
   const valueOf = (r: Row) => resolved.get(r.plain!.name)?.value ?? r.plain!.value;
@@ -170,7 +170,7 @@ function EnvironmentSecrets({ env }: { env: EnvironmentView }) {
   // ---- inline value editing
   const saveInline = useMutation({
     mutationFn: async ({ r, value }: { r: Row; value: string }) => {
-      const ct = encryptSecret(vault.envKey(project.id, env), ref, r.view.id, { name: r.plain!.name, value, comment: r.plain!.comment });
+      const ct = encryptSecret(vault.envKey(project.id, env), ref, r.view.id, { name: r.plain!.name, value, comment: r.plain!.comment }, r.view.version + 1);
       if (propose) {
         await api.changeRequests.create(env.id, `Update ${r.plain!.name}`, env.keyVersion, [{ op: 'UPDATE', secretId: r.view.id, expectedVersion: r.view.version, ...ct }]);
         return 'proposed';
@@ -190,10 +190,10 @@ function EnvironmentSecrets({ env }: { env: EnvironmentView }) {
       const tKey = vault.envKey(project.id, target);
       const tRef = { projectId: project.id, environmentId: target.id };
       const existing = await api.secrets.list(target.id);
-      const names = new Set(existing.secrets.flatMap((s) => { try { return [decryptSecret(tKey, tRef, s.id, s).name]; } catch { return []; } }));
+      const names = new Set(vault.openSecrets(project.id, target, existing.secrets).flatMap((s) => s.plain?.name ?? []));
       const items = selectedRows.filter((r) => r.plain && !names.has(r.plain.name)).map((r) => {
         const id = newId();
-        return { id, ...encryptSecret(tKey, tRef, id, r.plain!) };
+        return { id, ...encryptSecret(tKey, tRef, id, r.plain!, 1) };
       });
       const skipped = selectedRows.length - items.length;
       if (items.length) {
@@ -256,7 +256,7 @@ function EnvironmentSecrets({ env }: { env: EnvironmentView }) {
 
   // Exports contain RESOLVED values: that's what an app would receive.
   const asDotenv = (subset?: Row[]) => toDotenv((subset ?? rows).filter((r) => r.plain).map((r) => ({ name: r.plain!.name, value: valueOf(r) })));
-  const tampered = rows.filter((r) => !r.plain).length;
+  const tampered = rows.filter((r) => !r.plain && !r.old).length;
   const sortBy = (key: 'name' | 'updated') => setSort((s) => (s.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: key === 'name' ? 1 : -1 }));
   const arrow = (key: 'name' | 'updated') => (sort.key === key ? <span className="arrow">{sort.dir === 1 ? '▲' : '▼'}</span> : null);
 
@@ -316,6 +316,16 @@ function EnvironmentSecrets({ env }: { env: EnvironmentView }) {
           </span>
         </div>
       )}
+      {old > 0 && !q.isFetching && (
+        <div className="notice danger row" style={{ margin: 16 }} role="alert">
+          <Icon name="alert" />
+          <span className="grow">
+            The server sent an older version of {old} secret{old > 1 ? 's' : ''} than this browser has already seen, so {old > 1 ? 'their values are' : 'its value is'} hidden.
+            Either the database was restored from a backup, or the server is replaying old data. Ask whoever runs the server first.
+          </span>
+          <Button size="sm" onClick={() => { forget(vault.bundle!.user.id, env.id); setAccepted((n) => n + 1); }}>It was restored, accept</Button>
+        </div>
+      )}
       {tampered > 0 && (
         <div className="notice danger" style={{ margin: 16 }} role="alert">
           {tampered} secret{tampered > 1 ? 's' : ''} failed integrity checks and could not be decrypted. The ciphertext was modified or
@@ -368,7 +378,7 @@ function EnvironmentSecrets({ env }: { env: EnvironmentView }) {
                         onClick={(e) => toggleRow(index, r.view.id, (e as React.MouseEvent).shiftKey)} onChange={() => {}} />
                     </td>
                     <td style={{ minWidth: 180 }}>
-                      {r.plain ? <span className="secret-name">{r.plain.name}</span> : <span className="badge danger">Integrity check failed</span>}
+                      {r.plain ? <span className="secret-name">{r.plain.name}</span> : <span className="badge danger">{r.old ? 'Older version hidden' : 'Integrity check failed'}</span>}
                       {r.plain && (resolved.get(r.plain.name)?.references.length ?? 0) > 0 && (
                         <span className="ref-badge" title={`Template: ${r.plain.value}`}>{resolved.get(r.plain.name)!.references.map((x) => '${' + x + '}').join(' ')}</span>
                       )}
@@ -483,7 +493,7 @@ function SecretEditor({ env, row, existing, onClose, onSaved }: {
       const envKey = vault.envKey(project.id, env);
       const plain = { name, value, comment };
       const id = isNew ? newId() : current!.view.id;
-      const ct = encryptSecret(envKey, ref, id, plain);
+      const ct = encryptSecret(envKey, ref, id, plain, isNew ? 1 : current!.view.version + 1);
       if (propose) {
         return api.changeRequests.create(env.id, isNew ? `Add ${name}` : `Update ${name}`, env.keyVersion, [
           { op: isNew ? 'CREATE' : 'UPDATE', secretId: id, expectedVersion: isNew ? null : current!.view.version, ...ct },
@@ -525,8 +535,12 @@ function SecretHistory({ env, row, onClose, onRestored, canWrite }: { env: Envir
   const toast = useToast();
   const q = useQuery({ queryKey: ['versions', row?.view.id], enabled: !!row, queryFn: () => api.secrets.versions(env.id, row!.view.id) });
   const restore = useMutation({
-    mutationFn: (v: number) => api.secrets.rollback(env.id, row!.view.id, v, row!.view.version),
-    onSuccess: (_, v) => { toast(`Restored version ${v}`); onRestored(); onClose(); },
+    mutationFn: ({ version, plain }: { version: number; plain: SecretPlaintext }) => {
+      const { id, version: current } = row!.view;
+      const ct = encryptSecret(vault.envKey(project.id, env), { projectId: project.id, environmentId: env.id }, id, plain, current + 1);
+      return api.secrets.rollback(env.id, id, { ...ct, toVersion: version, expectedVersion: current, keyVersion: env.keyVersion });
+    },
+    onSuccess: (_, { version }) => { toast(`Restored version ${version}`); onRestored(); onClose(); },
     onError: (e) => toast(errorMessage(e), 'error'),
   });
   const key = row ? vault.envKey(project.id, env) : null;
@@ -552,7 +566,7 @@ function SecretHistory({ env, row, onClose, onRestored, canWrite }: { env: Envir
                   </div>
                   <div className="row">
                     {plain && <Button size="icon" variant="ghost" aria-label="Copy value" onClick={() => copySecret(plain!.value).then(() => toast('Copied'))}><Icon name="copy" /></Button>}
-                    {canWrite && !isCurrent && plain && <Button size="sm" busy={restore.isPending && restore.variables === v.version} onClick={() => restore.mutate(v.version)}>Restore</Button>}
+                    {canWrite && !isCurrent && plain && <Button size="sm" busy={restore.isPending && restore.variables?.version === v.version} onClick={() => restore.mutate({ version: v.version, plain: plain! })}>Restore</Button>}
                   </div>
                 </div>
               </div>
@@ -583,11 +597,11 @@ function ImportDialog({ env, open, initialText, existing, onClose, onDone }: { e
       // last occurrence wins, like dotenv
       const unique = [...new Map(fresh.map((p) => [p.name, p])).values()];
       if (mustPropose(project.role, env)) {
-        const items: ChangeItemInput[] = unique.map((p) => { const id = newId(); return { op: 'CREATE' as const, secretId: id, ...encryptSecret(key, ref, id, p) }; });
+        const items: ChangeItemInput[] = unique.map((p) => { const id = newId(); return { op: 'CREATE' as const, secretId: id, ...encryptSecret(key, ref, id, p, 1) }; });
         if (overwrite) {
           for (const p of clashes) {
             const r = byName.get(p.name)!;
-            if (r.plain!.value !== p.value) items.push({ op: 'UPDATE', secretId: r.view.id, expectedVersion: r.view.version, ...encryptSecret(key, ref, r.view.id, { ...p, comment: r.plain!.comment }) });
+            if (r.plain!.value !== p.value) items.push({ op: 'UPDATE', secretId: r.view.id, expectedVersion: r.view.version, ...encryptSecret(key, ref, r.view.id, { ...p, comment: r.plain!.comment }, r.view.version + 1) });
           }
         }
         if (items.length) await api.changeRequests.create(env.id, `Import ${items.length} secrets from .env`, env.keyVersion, items);
@@ -596,7 +610,7 @@ function ImportDialog({ env, open, initialText, existing, onClose, onDone }: { e
       if (unique.length) {
         await api.secrets.create(env.id, unique.map((p) => {
           const id = newId();
-          return { id, ...encryptSecret(key, ref, id, p), keyVersion: env.keyVersion };
+          return { id, ...encryptSecret(key, ref, id, p, 1), keyVersion: env.keyVersion };
         }));
       }
       let updated = 0;
@@ -604,7 +618,7 @@ function ImportDialog({ env, open, initialText, existing, onClose, onDone }: { e
         for (const p of clashes) {
           const r = byName.get(p.name)!;
           if (r.plain!.value === p.value) continue;
-          await api.secrets.update(env.id, r.view.id, { ...encryptSecret(key, ref, r.view.id, { ...p, comment: r.plain!.comment }), keyVersion: env.keyVersion, expectedVersion: r.view.version });
+          await api.secrets.update(env.id, r.view.id, { ...encryptSecret(key, ref, r.view.id, { ...p, comment: r.plain!.comment }, r.view.version + 1), keyVersion: env.keyVersion, expectedVersion: r.view.version });
           updated++;
         }
       }

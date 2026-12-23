@@ -104,7 +104,7 @@ public class AuthService {
         UserRecord user = new UserRecord(UUID.randomUUID(), email, req.displayName().trim(), hasher.encode(req.authKey()),
                 req.kdf().toKdf(), req.salt(), req.protectedAccountKey(), req.publicKey(), req.protectedPrivateKey(),
                 Codec.sha256B64u(Codec.fromB64u(req.recoveryVerifier())), req.recoveryProtectedAccountKey(),
-                null, false, 0, null);
+                null, false, 0, null, null);
         users.insert(user);
         audit.record(Event.of(Actor.user(user.id(), email), null, "account.created"));
         metrics.registrations().increment();

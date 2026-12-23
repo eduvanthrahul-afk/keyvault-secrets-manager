@@ -34,7 +34,8 @@ public class UserRepository {
                 rs.getString("totp_secret_enc"),
                 rs.getBoolean("totp_enabled"),
                 rs.getLong("totp_last_step"),
-                Rows.instant(rs, "created_at"));
+                Rows.instant(rs, "created_at"),
+                rs.getString("keyring"));
     }
 
     public Optional<UserRecord> findByEmail(String email) {
@@ -85,6 +86,10 @@ public class UserRepository {
 
     public void updateDisplayName(UUID id, String displayName) {
         db.sql("UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?").params(displayName, Rows.now(), id).update();
+    }
+
+    public void updateKeyring(UUID id, String keyring) {
+        db.sql("UPDATE users SET keyring = ?, updated_at = ? WHERE id = ?").params(keyring, Rows.now(), id).update();
     }
 
     public void setPendingTotp(UUID id, String secretEnc) {

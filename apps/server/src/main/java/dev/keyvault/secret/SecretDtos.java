@@ -32,7 +32,18 @@ public final class SecretDtos {
             @Pattern(regexp = Validation.ENVELOPE) @Size(max = Validation.MAX_SMALL_CT) String commentCiphertext,
             int keyVersion) {}
 
-    public record RollbackRequest(int toVersion, int expectedVersion) {}
+    /**
+     * The client re-encrypts the old value for the version it is about to become, because ciphertext is
+     * bound to its version number and cannot be copied forward by the server.
+     */
+    public record RollbackRequest(
+            int toVersion,
+            int expectedVersion,
+            @NotBlank @Pattern(regexp = Validation.KEY_32) String nameIndex,
+            @NotBlank @Pattern(regexp = Validation.ENVELOPE) @Size(max = Validation.MAX_SMALL_CT) String nameCiphertext,
+            @NotBlank @Pattern(regexp = Validation.ENVELOPE) @Size(max = Validation.MAX_VALUE_CT) String valueCiphertext,
+            @Pattern(regexp = Validation.ENVELOPE) @Size(max = Validation.MAX_SMALL_CT) String commentCiphertext,
+            int keyVersion) {}
 
     public record SecretView(UUID id, String nameCiphertext, String valueCiphertext, String commentCiphertext, int version,
                              int keyVersion, Instant createdAt, Instant updatedAt, String updatedBy) {}

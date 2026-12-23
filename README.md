@@ -35,8 +35,8 @@ KeyVault stores your team's API keys and environment variables **encrypted in th
 ## Features
 
 **Security**
-- **End-to-end encryption.** Names, values and notes are encrypted client-side with XChaCha20-Poly1305. Each value is bound to its project, environment, secret and field, so a malicious server can't move a production value into development without decryption failing.
-- **Cryptographic access control.** Every environment has its own key, sealed to each member's X25519 public key. Roles decide what the server allows; keys decide what you can decrypt.
+- **End-to-end encryption.** Names, values and notes are encrypted client-side with XChaCha20-Poly1305. Each value is bound to its project, environment, secret, field and version, so a malicious server can't move a production value into development, or pass off an old value as the current version, without decryption failing.
+- **Cryptographic access control.** Every environment has its own key, sealed to each member's X25519 public key and authenticated by whoever shared it, so the server can't plant a key of its own. Roles decide what the server allows; keys decide what you can decrypt.
 - **Zero-knowledge key rotation.** When someone leaves, an admin's browser re-encrypts every secret *and its whole history* under a fresh key, and the server swaps it in atomically.
 - **Passkey unlock (WebAuthn PRF).** Unlock with Touch ID or Windows Hello. The key is derived inside your device.
 - **Account security.** TOTP 2FA with replay protection and recovery codes, an Emergency Kit recovery key, revocable server-side sessions, and an auto-locking in-memory vault.
@@ -74,8 +74,8 @@ flowchart LR
 |---|---|
 | Password stretching | Argon2id (64 MiB, t=3) in a Web Worker; the client refuses weak server-supplied parameters |
 | Key derivation | HKDF-SHA256, with separate branches for login and encryption |
-| Encryption | XChaCha20-Poly1305, AAD binds project, environment, secret and field |
-| Sharing | X25519 sealed boxes, plus identicons and fingerprints for out-of-band verification |
+| Encryption | XChaCha20-Poly1305, AAD binds project, environment, secret, field and version |
+| Sharing | Sender-authenticated X25519 sealed boxes, plus remembered identicons and fingerprints for out-of-band verification |
 | Unlock | WebAuthn PRF passkeys |
 | Sessions | Opaque `__Host-` cookie, HttpOnly, Secure, SameSite=Strict; only its hash is stored |
 | Libraries | Audited `@noble/*` (same code in the browser and the CLI), `hash-wasm` |
@@ -136,6 +136,8 @@ The installer asks for your domain, generates the database password and server k
 - **Sizing:** the defaults fit one 2 vCPU / 4 GB server, which comfortably handles 1–2k active users. On a bigger machine raise `APP_MEM`, `DB_MEM` and `PG_SHARED_BUFFERS` in `.env`. See [docs/CI_AND_SCALING_CHANGES.md](docs/CI_AND_SCALING_CHANGES.md).
 - **Docker image only:** `ghcr.io/eduvanthrahul-afk/keyvault-secrets-manager:latest` (amd64 and arm64)
 
+**Upgrading from 2.0:** update the `kv` CLI everywhere (including CI) before the server, because 2.0 can't read secrets saved by newer versions. Each member then confirms their existing access once per project. Rotating every environment key once moves old data to the new format; that revokes its access tokens, so issue new ones.
+
 **CLI:** `npm install -g https://github.com/eduvanthrahul-afk/keyvault-secrets-manager/releases/latest/download/keyvault-cli.tgz`
 
 ## Deploy from source
@@ -156,11 +158,11 @@ It runs on free tiers: a Docker web service (Render, Koyeb) plus free PostgreSQL
 
 | Suite | What it covers | Command |
 |---|---|---|
-| Crypto (30) | Round trips, tampering, ciphertext substitution, KDF downgrade, public-key substitution, references, health rules | `npm test` |
-| CLI (6) | Local decryption, safe process spawning on Windows | `npm test` |
-| API (22) | Real PostgreSQL: auth, CSRF, RBAC, versioning, rotation, audit-chain tampering, change requests, signed webhooks, SSRF | `cd apps/server && ./mvnw verify` |
-| End-to-end (19 checks) | Two users, sharing, the CLI binary, rotation, token revocation | `npm run e2e` |
-| Browser (9) | Full UI flows, passkeys via a virtual authenticator, phone layout, no CSP violations | `npm run test:ui` |
+| Crypto (38) | Round trips, tampering, ciphertext substitution, KDF downgrade, public-key substitution, references, health rules | `npm test` |
+| CLI (13) | Local decryption, safe process spawning on Windows | `npm test` |
+| API (39) | Real PostgreSQL: auth, CSRF, RBAC, versioning, rotation, audit-chain tampering, change requests, signed webhooks, SSRF | `cd apps/server && ./mvnw verify` |
+| End-to-end (20 checks) | Two users, sharing, the CLI binary, rotation, token revocation | `npm run e2e` |
+| Browser (14) | Full UI flows, a server that replays old secrets or plants its own keys, passkeys via a virtual authenticator, phone layout, no CSP violations | `npm run test:ui` |
 
 **Performance** (`npm run load:bench`, 32 connections, 60 secrets per response, single laptop):
 

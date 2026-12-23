@@ -1,6 +1,6 @@
 # Security model
 
-KeyVault is designed so that **a full compromise of the server or database does not reveal any secret**. This document states exactly what that means, how it is achieved, and where the limits are.
+KeyVault is designed so that **the server and database never hold anything that decrypts a secret**, and so that a compromised server which starts lying to clients is caught rather than believed. The one exception is the web app's own code, which the server delivers (see "Trusting the code"). This document states exactly what that means, how it is achieved, and where the limits are.
 
 ## Goals and non-goals
 
@@ -9,7 +9,7 @@ KeyVault is designed so that **a full compromise of the server or database does 
 | read secret names, values or notes | see project/environment names, member emails, timestamps, sizes |
 | decrypt with anything stored in the DB | deny service (delete data, refuse requests) |
 | log in as you with a stolen DB dump | see which user read which environment, and when |
-| silently move ciphertext between slots | serve a *malicious web app* (see "Trusting the code") |
+| silently move ciphertext between slots, or relabel an old value as a newer version | serve a *malicious web app* (see "Trusting the code") |
 
 ## Key hierarchy
 
@@ -28,9 +28,10 @@ Account Key (32 B random)
   └─ wraps X25519 private key (identity)
 
 Environment Key (32 B random, one per environment, versioned)
-  ├─ sealed to each member's X25519 public key  (ephemeral ECDH + HKDF + XChaCha20-Poly1305)
+  ├─ sealed to each member's X25519 public key  (ephemeral + sender-static ECDH + HKDF + XChaCha20-Poly1305,
+  │                                              AAD = project | env | key version)
   ├─ wrapped by each access token's wrapKey
-  ├─ encrypts secret name / value / note        (AAD = project | env | secret id | field)
+  ├─ encrypts secret name / value / note        (AAD = project | env | secret id | field | version)
   └─ HKDF "blind-index" ─► HMAC-SHA256(name)    (lets the server enforce unique names blindly)
 ```
 
@@ -39,10 +40,12 @@ Environment Key (32 B random, one per environment, versioned)
 - **Argon2id on the client, again on the server.** A database leak yields `Argon2id(authKey)`; brute-forcing a password from it costs two memory-hard derivations per guess. The authKey alone cannot decrypt anything, because the KEK comes from a separate HKDF branch.
 - **Client-enforced KDF minimums.** The server supplies KDF parameters at login. A compromised server could hand out `m=1 KiB` to make the next captured authKey cheap to crack; the client refuses anything below 19 MiB / t=2 (`assertSafeKdf`).
 - **XChaCha20-Poly1305.** The 192-bit nonce can be generated randomly at any volume with no collision risk, unlike AES-GCM's 96-bit nonce.
-- **AEAD context binding.** Every ciphertext carries `kv|v1|secret|<project>|<env>|<secretId>|<field>` as associated data. A server that moves a production value into development, or swaps a name and a value, causes authentication to fail. The client shows "Integrity check failed".
+- **AEAD context binding.** Every ciphertext carries `kv|v1|secret-v2|<project>|<env>|<secretId>|<field>|<version>` as associated data. A server that moves a production value into development, or swaps a name and a value, causes authentication to fail. The client shows "Integrity check failed".
 - **Client-generated ids.** Secret, project and environment ids are UUIDv4s generated on the client so they can be bound into the AAD before the server sees them.
 - **Public key self-check.** On unlock, the client recomputes its public key from the decrypted private key and refuses a server-supplied public key that doesn't match.
-- **Identity seals and fingerprints.** When adding a member, the server provides their public key. A malicious server could substitute its own. The UI shows a fingerprint and guilloché seal derived from the key and asks the inviter to confirm it out-of-band (the same idea as Signal safety numbers).
+- **Identity seals and fingerprints.** When adding a member, the server provides their public key. A malicious server could substitute its own. The UI shows a fingerprint and guilloché seal derived from the key and asks the inviter to confirm it out-of-band (the same idea as Signal safety numbers). Verified keys are remembered in a keyring encrypted under the Account Key; every later grant and rotation checks against it, and a key that changed is refused, because a user's key never changes. If the server withholds the keyring, the user is asked to verify again.
+- **Authenticated grants.** Anyone who knows a public key can encrypt to it, so an anonymous sealed key could have been planted by the server, which would then read everything saved under it. Grants (`kv2s.`) therefore mix in the sender's private key, and the client only uses a key sent by itself or by someone in its keyring. Otherwise it asks the user to confirm the sender first.
+- **Rollback detection.** Each browser remembers the highest secret and key versions it has seen (ids and counters in localStorage, no names or values). Older data is hidden and reported. After a genuine database restore the user can accept it.
 
 ## Passkey unlock (WebAuthn PRF)
 
@@ -65,7 +68,7 @@ A developer's browser encrypts the proposed values with the environment key and 
 
 - Payloads carry ids, versions and the actor's email only. They contain no names, values or ciphertext.
 - Signature: `X-KeyVault-Signature: t=<unix>,v1=hex(HMAC-SHA256(secret, "<t>.<body>"))`. Receivers should reject timestamps older than five minutes (replay protection). The signing secret is shown once and stored encrypted with the server key, because the server has to sign.
-- **SSRF:** only `https://`, no userinfo in the URL, redirects are not followed, and every resolved address must be public: loopback, RFC 1918, link-local (including `169.254.169.254` cloud metadata), CGNAT, multicast and IPv6 unique-local addresses are rejected. The check runs again at delivery time, because DNS can change after a webhook is created. A determined DNS-rebinding attacker could still race the check against the connection; pinning the resolved IP is the next hardening step.
+- **SSRF:** only `https://`, no userinfo in the URL, redirects are not followed, and every resolved address must be public: loopback, RFC 1918, link-local (including `169.254.169.254` cloud metadata), CGNAT, multicast and IPv6 unique-local addresses are rejected. The check runs again at delivery time inside the HTTP client's own DNS resolver, so the address that was checked is the address that is dialled and DNS rebinding gets no second chance.
 - Endpoints that fail repeatedly are disabled automatically after 20 consecutive failures.
 
 ## Client-side analysis
@@ -114,6 +117,8 @@ Each event is appended to a per-project (or per-user) chain: `hash_n = SHA-256(h
 ## Known limits (honest list)
 
 - **Trusting the code.** As with every browser-based E2E product, whoever controls the server can serve modified JavaScript. Mitigations are self-hosting, Subresource-Integrity-pinned builds, or using the CLI only. This is the main reason the CLI exists.
+- **Rollback on a first visit.** A new browser, and the stateless CLI, have no memory of earlier versions, so a malicious server could still show them a secret as it was at an older version (with that version's number), or leave secrets out. Detecting that needs an independent record outside the server.
+- **Data from before `kv2`.** Older ciphertexts have no version bound to them until the secret is next saved or its environment key is rotated, so rotate each environment once after upgrading. Older grants need one confirmation from each member, because nothing in them proves who sent them.
 - **Metadata** (who is in which project, when secrets change, approximate sizes) is visible to the server.
 - **JS memory** cannot be reliably zeroised. Keys are wiped best-effort.
 - **Metrics** are exposed only with `Authorization: Bearer $KEYVAULT_METRICS_TOKEN` (constant-time compare; endpoint locked when unset). Labels are low-cardinality and contain no emails, ids or names.

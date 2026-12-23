@@ -18,7 +18,9 @@ public record UserRecord(
         String totpSecretEnc,
         boolean totpEnabled,
         long totpLastStep,
-        Instant createdAt) {
+        Instant createdAt,
+        /** Public keys this user has verified, encrypted under their account key. Null until they verify someone. */
+        String keyring) {
 
     public record Kdf(String algorithm, int memoryKiB, int iterations, int parallelism) {
         public static final Kdf DEFAULT = new Kdf("argon2id", 65536, 3, 1);

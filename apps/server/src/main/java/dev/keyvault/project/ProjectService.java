@@ -263,6 +263,22 @@ public class ProjectService {
         audit.record(Event.of(actor(p), projectId, "grant.set").target("environment", envId).details(Map.of("user", target.toString())));
     }
 
+    /** Replaces the caller's OWN wrapped copy of the key they already hold, after they confirmed where it came from. */
+    @Transactional
+    public void resealOwnGrant(UserPrincipal p, UUID projectId, UUID envId, SetGrantRequest req) {
+        var env = access.requireEnv(envId, p.userId(), Role.VIEWER, true);
+        if (!env.projectId().equals(projectId)) throw ApiException.notFound("Environment");
+        if (access.lockKeyVersion(envId) != req.keyVersion()) {
+            throw ApiException.conflict("stale_key", "Environment key has been rotated; reload and try again");
+        }
+        int n = db.sql("""
+                UPDATE environment_key_grants SET wrapped_key = ?, granted_by = ?
+                WHERE environment_id = ? AND user_id = ? AND key_version = ?
+                """).params(req.wrappedKey(), p.userId(), envId, p.userId(), req.keyVersion()).update();
+        if (n == 0) throw ApiException.notFound("Grant");
+        audit.record(Event.of(actor(p), projectId, "grant.confirmed").target("environment", envId));
+    }
+
     @Transactional
     public void revokeGrant(UserPrincipal p, UUID projectId, UUID envId, UUID target) {
         access.requireRole(projectId, p.userId(), Role.ADMIN);

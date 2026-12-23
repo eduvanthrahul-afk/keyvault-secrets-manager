@@ -27,7 +27,7 @@ interface ServiceResponse {
   keyVersion: number;
   tokenId: string;
   wrappedEnvKey: string;
-  secrets: { id: string; nameCiphertext: string; valueCiphertext: string; commentCiphertext: string | null }[];
+  secrets: { id: string; version: number; nameCiphertext: string; valueCiphertext: string; commentCiphertext: string | null }[];
 }
 
 export class CliError extends Error {}

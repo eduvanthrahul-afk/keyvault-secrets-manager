@@ -19,11 +19,11 @@ const envKey = generateEnvironmentKey();
 const ref = { projectId, environmentId };
 await req('POST', '/api/projects', {
   id: projectId, name: 'load-test', description: 'k6 fixture',
-  environments: [{ id: environmentId, name: 'Production', slug: 'production', wrappedKey: wrapEnvKeyForMember(envKey, session.session.publicKey, ref) }],
+  environments: [{ id: environmentId, name: 'Production', slug: 'production', wrappedKey: wrapEnvKeyForMember(reg.unlocked.identity, envKey, session.session.publicKey, ref, 1) }],
 }, cookie);
 const secrets = Array.from({ length: 60 }, (_, i) => {
   const id = newId();
-  return { id, ...encryptSecret(envKey, ref, id, { name: `SECRET_${String(i).padStart(2, '0')}`, value: `value-${i}-${'x'.repeat(40)}` }), keyVersion: 1 };
+  return { id, ...encryptSecret(envKey, ref, id, { name: `SECRET_${String(i).padStart(2, '0')}`, value: `value-${i}-${'x'.repeat(40)}` }, 1), keyVersion: 1 };
 });
 await req('POST', `/api/environments/${environmentId}/secrets`, { secrets }, cookie);
 const st = createServiceToken(envKey, ref);

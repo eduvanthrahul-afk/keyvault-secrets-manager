@@ -14,6 +14,7 @@ export const KEY_BYTES = 32;
 const NONCE_BYTES = 24;
 const ENVELOPE_PREFIX = 'kv1.';
 const SEALED_PREFIX = 'kv1s.';
+const AUTH_SEALED_PREFIX = 'kv2s.';
 
 export const randomBytes = (n: number): Uint8Array => nobleRandom(n);
 export const generateKey = (): Uint8Array => randomBytes(KEY_BYTES);
@@ -43,17 +44,17 @@ function assertKey(key: Uint8Array): void {
 }
 
 /** XChaCha20-Poly1305 with a random 192-bit nonce (safe to generate randomly at any volume). */
-export function encrypt(key: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): string {
+export function encrypt(key: Uint8Array, plaintext: Uint8Array, aad: Uint8Array, prefix = ENVELOPE_PREFIX): string {
   assertKey(key);
   const nonce = randomBytes(NONCE_BYTES);
   const ct = xchacha20poly1305(key, nonce, aad).encrypt(plaintext);
-  return ENVELOPE_PREFIX + toB64u(concat(nonce, ct));
+  return prefix + toB64u(concat(nonce, ct));
 }
 
-export function decrypt(key: Uint8Array, envelope: string, aad: Uint8Array): Uint8Array {
+export function decrypt(key: Uint8Array, envelope: string, aad: Uint8Array, prefix = ENVELOPE_PREFIX): Uint8Array {
   assertKey(key);
-  if (!envelope.startsWith(ENVELOPE_PREFIX)) throw new CryptoError('Unsupported ciphertext version');
-  const raw = fromB64u(envelope.slice(ENVELOPE_PREFIX.length));
+  if (!envelope.startsWith(prefix)) throw new CryptoError('Unsupported ciphertext version');
+  const raw = fromB64u(envelope.slice(prefix.length));
   if (raw.length < NONCE_BYTES + 16) throw new CryptoError('Ciphertext too short');
   try {
     return xchacha20poly1305(key, raw.subarray(0, NONCE_BYTES), aad).decrypt(raw.subarray(NONCE_BYTES));
@@ -115,6 +116,68 @@ export function openSealed(recipient: X25519KeyPair, sealed: string, aad: Uint8A
 function sealKey(shared: Uint8Array, ephPub: Uint8Array, recipientPub: Uint8Array): Uint8Array {
   const key = hkdf(sha256, shared, concat(ephPub, recipientPub), context('sealed-box'), KEY_BYTES);
   shared.fill(0);
+  return key;
+}
+
+/**
+ * Sender-authenticated sealed box (same idea as HPKE auth mode). The key mixes an ephemeral DH with a
+ * static sender-recipient DH, so only the holder of the sender's private key (or the recipient) can
+ * produce one. Anyone who knows a public key can make an anonymous sealed box, including the server.
+ *   kv2s. = sender_pk(32) || eph_pk(32) || nonce(24) || ciphertext
+ */
+export function sealFrom(sender: X25519KeyPair, recipientPublicKey: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): string {
+  const eph = generateKeyPair();
+  const key = authSealKey(
+    x25519.getSharedSecret(eph.privateKey, recipientPublicKey),
+    x25519.getSharedSecret(sender.privateKey, recipientPublicKey),
+    eph.publicKey, recipientPublicKey, sender.publicKey,
+  );
+  const nonce = randomBytes(NONCE_BYTES);
+  const ct = xchacha20poly1305(key, nonce, aad).encrypt(plaintext);
+  eph.privateKey.fill(0);
+  key.fill(0);
+  return AUTH_SEALED_PREFIX + toB64u(concat(sender.publicKey, eph.publicKey, nonce, ct));
+}
+
+/** The public key a sealed box claims to come from (proved only by opening it), or null for anonymous boxes. */
+export function sealedSender(sealed: string): Uint8Array | null {
+  if (!sealed.startsWith(AUTH_SEALED_PREFIX)) return null;
+  const raw = fromB64u(sealed.slice(AUTH_SEALED_PREFIX.length));
+  if (raw.length < 64 + NONCE_BYTES + 16) throw new CryptoError('Sealed box too short');
+  return raw.slice(0, 32);
+}
+
+/** Opens a sender-authenticated box. Success proves `sealedSender(sealed)` made it; the caller decides whether to trust them. */
+export function openSealedFrom(recipient: X25519KeyPair, sealed: string, aad: Uint8Array): Uint8Array {
+  const sender = sealedSender(sealed);
+  if (!sender) throw new CryptoError('Sealed box does not identify its sender');
+  const raw = fromB64u(sealed.slice(AUTH_SEALED_PREFIX.length));
+  const ephPub = raw.subarray(32, 64);
+  let key: Uint8Array;
+  try {
+    key = authSealKey(
+      x25519.getSharedSecret(recipient.privateKey, ephPub),
+      x25519.getSharedSecret(recipient.privateKey, sender),
+      ephPub, recipient.publicKey, sender,
+    );
+  } catch {
+    throw new CryptoError('Invalid public key in sealed box');
+  }
+  try {
+    return xchacha20poly1305(key, raw.subarray(64, 64 + NONCE_BYTES), aad).decrypt(raw.subarray(64 + NONCE_BYTES));
+  } catch {
+    throw new CryptoError('Could not open sealed key: not addressed to you, forged, or tampered');
+  } finally {
+    key.fill(0);
+  }
+}
+
+function authSealKey(ephShared: Uint8Array, staticShared: Uint8Array, ephPub: Uint8Array, recipientPub: Uint8Array, senderPub: Uint8Array): Uint8Array {
+  const ikm = concat(ephShared, staticShared);
+  const key = hkdf(sha256, ikm, concat(ephPub, recipientPub, senderPub), context('sealed-box-auth'), KEY_BYTES);
+  ephShared.fill(0);
+  staticShared.fill(0);
+  ikm.fill(0);
   return key;
 }
 

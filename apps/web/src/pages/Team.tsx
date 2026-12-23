@@ -2,7 +2,6 @@ import {
   b64,
   decryptSecret,
   encryptSecret,
-  fingerprint,
   generateEnvironmentKey,
   newId,
   wipe,
@@ -12,6 +11,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Identicon } from '../components/Identicon';
+import { KeyChanged, VerifyIdentity, fp } from '../components/KeyTrust';
 import { Button, Field, Icon, Modal, errorMessage, useToast } from '../components/ui';
 import { api, atLeast, ROLE_RANK, type EnvironmentView, type MemberView, type Role, type UserLookup } from '../lib/api';
 import { useVault } from '../lib/vault';
@@ -24,8 +24,6 @@ const ROLES: { role: Role; blurb: string }[] = [
   { role: 'OWNER', blurb: 'Everything, including deleting the project' },
 ];
 
-const fp = (pk: string) => { try { return fingerprint(b64.decode(pk)); } catch { return 'invalid key'; } };
-
 // ================================================================ members
 
 export function Members() {
@@ -36,17 +34,20 @@ export function Members() {
   const qc = useQueryClient();
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<MemberView | null>(null);
+  const [verifying, setVerifying] = useState<{ m: MemberView; env: EnvironmentView } | null>(null);
+  const [confirmed, setConfirmed] = useState(false);
   const me = vault.bundle!.user.id;
   const isAdmin = atLeast(project.role, 'ADMIN');
 
   const grant = useMutation({
     mutationFn: async ({ m, env, on }: { m: MemberView; env: EnvironmentView; on: boolean }) => {
       if (!on) return api.projects.revokeGrant(project.id, env.id, m.userId);
+      if (vault.keyStatus(m) !== 'verified') await vault.verifyKeys([m]); // only reached after the user confirmed it below
       const key = vault.envKey(project.id, env);
       return api.projects.setGrant(project.id, env.id, m.userId,
-        wrapEnvKeyForMember(key, m.publicKey, { projectId: project.id, environmentId: env.id }), env.keyVersion);
+        wrapEnvKeyForMember(vault.account!.identity, key, m.publicKey, { projectId: project.id, environmentId: env.id }, env.keyVersion), env.keyVersion);
     },
-    onSuccess: (_, v) => { toast(v.on ? `Granted ${v.env.name} to ${v.m.displayName}` : `Revoked ${v.env.name}. Rotate its key to finish.`); refetch(); },
+    onSuccess: (_, v) => { toast(v.on ? `Granted ${v.env.name} to ${v.m.displayName}` : `Revoked ${v.env.name}. Rotate its key to finish.`); setVerifying(null); refetch(); },
     onError: (e) => toast(errorMessage(e), 'error'),
   });
   const role = useMutation({
@@ -83,6 +84,8 @@ export function Members() {
               <div>
                 <div className="row" style={{ '--gap': '8px' } as React.CSSProperties}>
                   <b>{m.displayName}</b>{m.userId === me && <span className="badge">you</span>}
+                  {m.userId !== me && vault.keyStatus(m) === 'verified' && <span className="badge ok" title="You confirmed this person's fingerprint">Verified</span>}
+                  {m.userId !== me && vault.keyStatus(m) === 'changed' && <span className="badge danger" title="This key is different from the one you verified">Key changed</span>}
                 </div>
                 <div className="small muted">{m.email}</div>
                 <div className="fingerprint" title="Public key fingerprint">{fp(m.publicKey)}</div>
@@ -94,7 +97,7 @@ export function Members() {
                   return (
                     <button key={env.id} type="button" className={`chip ${on ? 'on' : ''}`} disabled={!can || grant.isPending} aria-pressed={on}
                       title={can ? (on ? `Revoke ${env.name}` : `Grant ${env.name}`) : on ? 'Has access' : 'No access'}
-                      onClick={() => grant.mutate({ m, env, on: !on })}>
+                      onClick={() => { if (on || vault.keyStatus(m) === 'verified') grant.mutate({ m, env, on: !on }); else { setConfirmed(false); setVerifying({ m, env }); } }}>
                       {on ? <Icon name="key" size={12} /> : <Icon name="lock" size={12} />} {env.name}
                     </button>
                   );
@@ -116,6 +119,11 @@ export function Members() {
         ))}
       </div>
       <AddMember open={adding} onClose={() => setAdding(false)} />
+      <Modal open={!!verifying} onClose={() => setVerifying(null)} title={`Grant ${verifying?.env.name} to ${verifying?.m.displayName}`}
+        footer={<><Button onClick={() => setVerifying(null)}>Cancel</Button><Button variant="primary" busy={grant.isPending} disabled={!confirmed || (!!verifying && vault.keyStatus(verifying.m) === 'changed')} onClick={() => verifying && grant.mutate({ ...verifying, on: true })}>Verify and grant</Button></>}>
+        {verifying && (vault.keyStatus(verifying.m) === 'changed' ? <KeyChanged name={verifying.m.displayName} />
+          : <VerifyIdentity name={verifying.m.displayName} detail={verifying.m.email} publicKey={verifying.m.publicKey} checked={confirmed} onChange={setConfirmed} />)}
+      </Modal>
       <Modal open={!!removing} onClose={() => setRemoving(null)} title={removing?.userId === me ? `Leave ${project.name}?` : `Remove ${removing?.displayName}?`}
         description={removing?.userId === me ? 'You lose access immediately. Someone will need to add you back.' : 'Their sealed keys are deleted. Environments they could read are flagged for key rotation, because they may have kept a copy.'}
         footer={<><Button onClick={() => setRemoving(null)}>Cancel</Button><Button variant="danger" className="solid" busy={remove.isPending} onClick={() => removing && remove.mutate(removing)}>{removing?.userId === me ? 'Leave project' : 'Remove member'}</Button></>}>
@@ -137,22 +145,27 @@ function AddMember({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const grantable = project.environments.filter((e) => e.wrappedKey);
 
+  const status = found && vault.keyStatus({ userId: found.id, publicKey: found.publicKey });
+
   const reset = () => { setEmail(''); setFound(null); setVerified(false); setEnvs(new Set()); setError(null); setRole('DEVELOPER'); };
   const close = () => { reset(); onClose(); };
 
   const lookup = useMutation({
     mutationFn: () => api.users.lookup(email),
-    onSuccess: (u) => { setFound(u); setError(null); setEnvs(new Set(grantable.filter((e) => e.slug !== 'production').map((e) => e.id))); },
+    onSuccess: (u) => { setFound(u); setVerified(vault.keyStatus({ userId: u.id, publicKey: u.publicKey }) === 'verified'); setError(null); setEnvs(new Set(grantable.filter((e) => e.slug !== 'production').map((e) => e.id))); },
     onError: (e) => setError(errorMessage(e)),
   });
   const add = useMutation({
-    mutationFn: () => api.projects.addMember(project.id, {
-      userId: found!.id, role,
-      grants: grantable.filter((e) => envs.has(e.id)).map((env) => ({
-        environmentId: env.id,
-        wrappedKey: wrapEnvKeyForMember(vault.envKey(project.id, env), found!.publicKey, { projectId: project.id, environmentId: env.id }),
-      })),
-    }),
+    mutationFn: async () => {
+      await vault.verifyKeys([{ userId: found!.id, publicKey: found!.publicKey }]);
+      return api.projects.addMember(project.id, {
+        userId: found!.id, role,
+        grants: grantable.filter((e) => envs.has(e.id)).map((env) => ({
+          environmentId: env.id,
+          wrappedKey: wrapEnvKeyForMember(vault.account!.identity, vault.envKey(project.id, env), found!.publicKey, { projectId: project.id, environmentId: env.id }, env.keyVersion),
+        })),
+      });
+    },
     onSuccess: () => { toast(`Added ${found!.displayName}`); refetch(); close(); },
     onError: (e) => setError(errorMessage(e)),
   });
@@ -160,23 +173,15 @@ function AddMember({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
     <Modal open={open} onClose={close} wide title="Add a member"
       description="They need a KeyVault account first. Environment keys are sealed to their public key in your browser."
-      footer={found ? <><Button onClick={() => setFound(null)}>Back</Button><Button variant="primary" busy={add.isPending} disabled={!verified} onClick={() => add.mutate()}>Add {found.displayName}</Button></> : <><Button onClick={close}>Cancel</Button><Button variant="primary" busy={lookup.isPending} disabled={!email} onClick={() => lookup.mutate()}>Find account</Button></>}>
+      footer={found ? <><Button onClick={() => setFound(null)}>Back</Button><Button variant="primary" busy={add.isPending} disabled={!verified || status === 'changed'} onClick={() => add.mutate()}>Add {found.displayName}</Button></> : <><Button onClick={close}>Cancel</Button><Button variant="primary" busy={lookup.isPending} disabled={!email} onClick={() => lookup.mutate()}>Find account</Button></>}>
       {!found ? (
         <form onSubmit={(e) => { e.preventDefault(); lookup.mutate(); }}>
           <Field label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoFocus placeholder="teammate@company.com" />
         </form>
       ) : (
         <>
-          <div className="row" style={{ '--gap': '16px', alignItems: 'flex-start' } as React.CSSProperties}>
-            <Identicon publicKey={found.publicKey} size={64} title={`Identicon of ${found.email}`} />
-            <div className="stack" style={{ '--gap': '6px' } as React.CSSProperties}>
-              <b>{found.displayName}</b>
-              <span className="small muted">{found.email}</span>
-              <span className="fingerprint">{fp(found.publicKey)}</span>
-              <p className="xs faint" style={{ maxWidth: '48ch' }}>Ask {found.displayName} to open Account &amp; security and read you their fingerprint, or compare identicons on a call. A match proves the server didn't swap in its own key.</p>
-            </div>
-          </div>
-          <label className="check"><input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} /><span>I've confirmed this fingerprint with {found.displayName} through another channel.</span></label>
+          {status === 'changed' ? <KeyChanged name={found.displayName} />
+            : <VerifyIdentity name={found.displayName} detail={found.email} publicKey={found.publicKey} checked={verified} onChange={setVerified} />}
           <div className="field">
             <label htmlFor="role">Role</label>
             <select id="role" className="select" value={role} onChange={(e) => setRole(e.target.value as Role)}>
@@ -220,7 +225,7 @@ export function Environments() {
     mutationFn: async () => {
       const id = newId();
       const key = generateEnvironmentKey();
-      const wrappedKey = wrapEnvKeyForMember(key, vault.bundle!.publicKey, { projectId: project.id, environmentId: id });
+      const wrappedKey = wrapEnvKeyForMember(vault.account!.identity, key, b64.encode(vault.account!.identity.publicKey), { projectId: project.id, environmentId: id }, 1);
       wipe(key);
       const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'env';
       return api.projects.createEnvironment(project.id, { id, name: name.trim(), slug, grants: [{ userId: vault.bundle!.user.id, wrappedKey }] });
@@ -308,29 +313,37 @@ function RotateKey({ env, onClose }: { env: EnvironmentView; onClose: () => void
   const toast = useToast();
   const qc = useQueryClient();
   const holders = project.members.filter((m) => m.environmentIds.includes(env.id));
-  const [keep, setKeep] = useState<Set<string>>(new Set(holders.map((m) => m.userId)));
   const me = vault.bundle!.user.id;
+  const changed = (m: MemberView) => m.userId !== me && vault.keyStatus(m) === 'changed';
+  const [keep, setKeep] = useState<Set<string>>(new Set(holders.filter((m) => !changed(m)).map((m) => m.userId)));
+  const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
+  const kept = project.members.filter((m) => keep.has(m.userId));
+  const unverified = kept.filter((m) => m.userId !== me && vault.keyStatus(m) !== 'verified');
 
   const rotate = useMutation({
     mutationFn: async () => {
       const ref = { projectId: project.id, environmentId: env.id };
+      if (unverified.length) await vault.verifyKeys(unverified); // the button is disabled until each one is confirmed
+      const identity = vault.account!.identity;
       const oldKey = vault.envKey(project.id, env);
       const snap = await api.secrets.rotationSnapshot(env.id);
       const newKey = generateEnvironmentKey();
       try {
-        const secrets = snap.secrets.map((s) => {
-          const plain = decryptSecret(oldKey, ref, s.id, s);
-          const cur = encryptSecret(newKey, ref, s.id, plain);
+        const secrets = vault.openSecrets(project.id, env, snap.secrets).map(({ view: s, plain }) => {
+          // Re-encrypting would make a rolled-back or damaged secret look authentic, so stop instead.
+          if (!plain) throw new Error('A secret failed its integrity check. Open the Secrets tab to see why, then rotate.');
+          const cur = encryptSecret(newKey, ref, s.id, plain, s.version);
           return {
             id: s.id, ...cur,
             versions: (snap.versions[s.id] ?? []).map((v) => {
               const p = decryptSecret(oldKey, ref, s.id, v);
-              return { version: v.version, ...encryptSecret(newKey, ref, s.id, p) };
+              return { version: v.version, ...encryptSecret(newKey, ref, s.id, p, v.version) };
             }),
           };
         });
-        const grants = project.members.filter((m) => keep.has(m.userId)).map((m) => ({
-          userId: m.userId, wrappedKey: wrapEnvKeyForMember(newKey, m.publicKey, ref),
+        const grants = kept.map((m) => ({
+          userId: m.userId,
+          wrappedKey: wrapEnvKeyForMember(identity, newKey, m.userId === me ? b64.encode(identity.publicKey) : m.publicKey, ref, snap.keyVersion + 1),
         }));
         return await api.secrets.rotate(env.id, { expectedKeyVersion: snap.keyVersion, grants, secrets });
       } finally {
@@ -350,7 +363,7 @@ function RotateKey({ env, onClose }: { env: EnvironmentView; onClose: () => void
   return (
     <Modal open onClose={onClose} wide title={`Rotate the ${env.name} key`}
       description="Your browser decrypts every secret and every past version, encrypts them under a fresh key, and seals that key to the people you keep below."
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="brass" busy={rotate.isPending} onClick={() => rotate.mutate()}><Icon name="rotate" /> Rotate key</Button></>}>
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="brass" busy={rotate.isPending} disabled={unverified.some((m) => !confirmed.has(m.userId))} onClick={() => rotate.mutate()}><Icon name="rotate" /> Rotate key</Button></>}>
       <div className="notice warn small">
         All {env.tokenCount} access tokens for {env.name} stop working, because they hold the old key. Issue new ones afterwards.
         Rotation protects future changes; if someone may have copied secret values, change those values at their source too.
@@ -360,13 +373,24 @@ function RotateKey({ env, onClose }: { env: EnvironmentView; onClose: () => void
         <div className="stack" style={{ '--gap': '8px' } as React.CSSProperties}>
           {project.members.map((m) => (
             <label key={m.userId} className="check">
-              <input type="checkbox" checked={keep.has(m.userId)} disabled={m.userId === me}
+              <input type="checkbox" checked={keep.has(m.userId)} disabled={m.userId === me || changed(m)}
                 onChange={(e) => setKeep((s) => { const n = new Set(s); if (e.target.checked) n.add(m.userId); else n.delete(m.userId); return n; })} />
-              <span>{m.displayName} <span className="faint">({m.email}, {m.role.toLowerCase()})</span></span>
+              <span>{m.displayName} <span className="faint">({m.email}, {m.role.toLowerCase()})</span>{changed(m) && <> <span className="badge danger">Key changed, can't keep access</span></>}</span>
             </label>
           ))}
         </div>
       </div>
+      {unverified.length > 0 && (
+        <div className="field">
+          <span className="label">Verify before sharing the new key</span>
+          <div className="stack" style={{ '--gap': '16px' } as React.CSSProperties}>
+            {unverified.map((m) => (
+              <VerifyIdentity key={m.userId} name={m.displayName} detail={m.email} publicKey={m.publicKey} checked={confirmed.has(m.userId)}
+                onChange={(v) => setConfirmed((s) => { const n = new Set(s); if (v) n.add(m.userId); else n.delete(m.userId); return n; })} />
+            ))}
+          </div>
+        </div>
+      )}
     </Modal>
   );
 }

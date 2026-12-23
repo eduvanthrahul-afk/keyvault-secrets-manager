@@ -47,6 +47,8 @@ export interface SessionBundle {
   protectedAccountKey: string;
   publicKey: string;
   protectedPrivateKey: string;
+  /** Encrypted list of public keys this user has verified. */
+  keyring: string | null;
 }
 
 export interface LoginResponse { mfaRequired: boolean; mfaToken: string | null; session: SessionBundle | null }
@@ -153,6 +155,7 @@ export const api = {
     me: () => get<{ profile: Profile; recoveryCodesRemaining: number; activeSessions: number }>('/api/account'),
     updateProfile: (displayName: string) => patch<Profile>('/api/account/profile', { displayName }),
     changePassword: (body: unknown) => post<void>('/api/account/password', body),
+    saveKeyring: (keyring: string) => put<void>('/api/account/keyring', { keyring }),
     rotateRecovery: (body: unknown) => post<void>('/api/account/recovery-key', body),
     sessions: () => get<SessionInfo[]>('/api/account/sessions'),
     revokeSession: (id: string) => del<void>(`/api/account/sessions/${id}`),
@@ -184,6 +187,8 @@ export const api = {
     removeMember: (id: string, userId: string) => del<void>(`/api/projects/${id}/members/${userId}`),
     setGrant: (id: string, envId: string, userId: string, wrappedKey: string, keyVersion: number) =>
       put<ProjectDetail>(`/api/projects/${id}/environments/${envId}/grants/${userId}`, { wrappedKey, keyVersion }),
+    resealOwnGrant: (id: string, envId: string, wrappedKey: string, keyVersion: number) =>
+      put<ProjectDetail>(`/api/projects/${id}/environments/${envId}/my-grant`, { wrappedKey, keyVersion }),
     revokeGrant: (id: string, envId: string, userId: string) => del<ProjectDetail>(`/api/projects/${id}/environments/${envId}/grants/${userId}`),
     audit: (id: string, before?: number) => get<AuditEvent[]>(`/api/projects/${id}/audit${before ? `?before=${before}` : ''}`),
     verifyAudit: (id: string) => get<VerifyResult>(`/api/projects/${id}/audit/verify`),
@@ -216,8 +221,8 @@ export const api = {
       put<SecretView>(`/api/environments/${envId}/secrets/${id}`, body),
     remove: (envId: string, id: string) => del<void>(`/api/environments/${envId}/secrets/${id}`),
     versions: (envId: string, id: string) => get<VersionView[]>(`/api/environments/${envId}/secrets/${id}/versions`),
-    rollback: (envId: string, id: string, toVersion: number, expectedVersion: number) =>
-      post<SecretView>(`/api/environments/${envId}/secrets/${id}/rollback`, { toVersion, expectedVersion }),
+    rollback: (envId: string, id: string, body: Omit<SecretInput, 'id'> & { toVersion: number; expectedVersion: number }) =>
+      post<SecretView>(`/api/environments/${envId}/secrets/${id}/rollback`, body),
     rotationSnapshot: (envId: string) => get<RotationSnapshot>(`/api/environments/${envId}/rotation`),
     rotate: (envId: string, body: unknown) =>
       post<{ newKeyVersion: number; secretsReencrypted: number; membersWithAccess: number; tokensRevoked: number }>(

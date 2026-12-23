@@ -43,10 +43,10 @@ public final class AuthDtos {
     public record LoginResponse(boolean mfaRequired, String mfaToken, SessionResponse session) {}
 
     public record SessionResponse(UserRecord.Profile user, KdfDto kdf, String salt, String protectedAccountKey,
-                                  String publicKey, String protectedPrivateKey) {
+                                  String publicKey, String protectedPrivateKey, String keyring) {
         public static SessionResponse of(UserRecord u) {
             return new SessionResponse(u.profile(), KdfDto.of(u.kdf()), u.salt(), u.protectedAccountKey(), u.publicKey(),
-                    u.protectedPrivateKey());
+                    u.protectedPrivateKey(), u.keyring());
         }
     }
 

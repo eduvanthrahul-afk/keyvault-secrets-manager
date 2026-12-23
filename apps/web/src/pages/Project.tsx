@@ -2,8 +2,10 @@ import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, Navigate, NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react-router-dom';
 import { Identicon } from '../components/Identicon';
+import { KeyTrustGate } from '../components/KeyTrust';
 import { Button, Icon, Menu, Spinner } from '../components/ui';
 import { api, atLeast, type ProjectDetail } from '../lib/api';
+import { useVault } from '../lib/vault';
 
 export interface ProjectCtx {
   project: ProjectDetail;
@@ -14,6 +16,7 @@ export const useProject = () => useOutletContext<ProjectCtx>();
 
 export function ProjectLayout() {
   const { projectId } = useParams();
+  const vault = useVault();
   const q = useQuery({ queryKey: ['project', projectId], queryFn: () => api.projects.get(projectId!), retry: false });
 
   if (q.isLoading) return <Spinner />;
@@ -27,6 +30,7 @@ export function ProjectLayout() {
   }
   const p = q.data;
   const rotation = p.environments.filter((e) => e.rotationNeeded);
+  const untrusted = p.environments.filter((e) => e.wrappedKey && vault.keyTrust(p.id, e) !== 'trusted');
   const openCrs = p.environments.reduce((n, e) => n + e.openChangeRequests, 0);
   return (
     <div className="page">
@@ -48,7 +52,9 @@ export function ProjectLayout() {
       )}
       {atLeast(p.role, 'ADMIN') && <Onboarding project={p} />}
       <ProjectTabs project={p} openCrs={openCrs} />
-      <Outlet context={{ project: p, refetch: () => void q.refetch() } satisfies ProjectCtx} />
+      {untrusted.length > 0
+        ? <KeyTrustGate project={p} pending={untrusted} refetch={() => void q.refetch()} />
+        : <Outlet context={{ project: p, refetch: () => void q.refetch() } satisfies ProjectCtx} />}
     </div>
   );
 }

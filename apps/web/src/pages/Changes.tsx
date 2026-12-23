@@ -94,16 +94,21 @@ function ReviewDialog({ env, id, onClose }: { env: EnvironmentView; id: string; 
     if (!cr.data || !current.data) return [];
     const key = vault.envKey(project.id, env);
     const ref = { projectId: project.id, environmentId: env.id };
-    const dec = (secretId: string, c: { nameCiphertext: string | null; valueCiphertext: string | null; commentCiphertext: string | null }): SecretPlaintext | null => {
-      if (!c.nameCiphertext || !c.valueCiphertext) return null;
-      try { return decryptSecret(key, ref, secretId, c as { nameCiphertext: string; valueCiphertext: string; commentCiphertext: string | null }); } catch { return null; }
+    const live = new Map(vault.openSecrets(project.id, env, current.data.secrets).map((s) => [s.view.id, s]));
+    // A proposal is encrypted for the version it becomes once applied.
+    const proposed = (it: ChangeRequestView['items'][number]): SecretPlaintext | null => {
+      const { nameCiphertext, valueCiphertext, commentCiphertext } = it;
+      if (!nameCiphertext || !valueCiphertext) return null;
+      const version = it.op === 'CREATE' ? 1 : (it.expectedVersion ?? 0) + 1;
+      try { return decryptSecret(key, ref, it.secretId, { nameCiphertext, valueCiphertext, commentCiphertext, version }); } catch { return null; }
     };
     return cr.data.items.map((it) => {
-      const cur = current.data!.secrets.find((s) => s.id === it.secretId);
-      const before = cur ? dec(it.secretId, cur) : null;
-      const after = it.op === 'DELETE' ? null : dec(it.secretId, it);
+      const opened = live.get(it.secretId);
+      const cur = opened?.view;
+      const before = opened?.plain ?? null;
+      const after = it.op === 'DELETE' ? null : proposed(it);
       const stale = it.op !== 'CREATE' && cur && cur.version !== it.expectedVersion;
-      return { it, before, after, stale, tampered: it.op !== 'DELETE' && !after };
+      return { it, before, after, stale, tampered: (it.op !== 'DELETE' && !after) || (!!opened && !before) };
     });
   }, [cr.data, current.data, env, project.id, vault]);
 
@@ -143,7 +148,7 @@ function ReviewDialog({ env, id, onClose }: { env: EnvironmentView; id: string; 
       ) : <Button onClick={onClose}>Close</Button>}>
       {(cr.isLoading || current.isLoading) ? <Spinner label="Decrypting" /> : (
         <>
-          {anyTampered && <div className="notice danger"><Icon name="alert" /><span>Some proposed values failed integrity checks and can't be shown. Don't approve this request.</span></div>}
+          {anyTampered && <div className="notice danger"><Icon name="alert" /><span>Some values failed integrity checks and can't be shown. Don't approve this request.</span></div>}
           <div className="panel table-wrap">
             <table className="table">
               <thead><tr><th>Change</th><th>Name</th><th>Current</th><th>Proposed</th></tr></thead>
@@ -152,8 +157,8 @@ function ReviewDialog({ env, id, onClose }: { env: EnvironmentView; id: string; 
                   <tr key={it.secretId}>
                     <td><span className={`badge ${it.op === 'DELETE' ? 'danger' : it.op === 'CREATE' ? 'ok' : 'accent'}`}>{it.op.toLowerCase()}</span>{stale && <div className="xs" style={{ color: 'var(--warning)', marginTop: 4 }}>changed since</div>}</td>
                     <td><span className="secret-name">{after?.name ?? before?.name ?? '(unknown)'}</span>{before && after && before.name !== after.name && <div className="xs faint">was {before.name}</div>}</td>
-                    <td>{before ? <span className="secret-value revealed" style={{ maxWidth: 260 }}>{before.value || '(empty)'}</span> : <span className="faint">-</span>}</td>
-                    <td>{it.op === 'DELETE' ? <span className="faint">removed</span> : tampered ? <span className="badge danger">integrity check failed</span> : <span className="secret-value revealed" style={{ maxWidth: 260 }}>{after!.value || '(empty)'}</span>}</td>
+                    <td>{before ? <span className="secret-value revealed" style={{ maxWidth: 260 }}>{before.value || '(empty)'}</span> : tampered && (after || it.op === 'DELETE') ? <span className="badge danger">integrity check failed</span> : <span className="faint">-</span>}</td>
+                    <td>{it.op === 'DELETE' ? <span className="faint">removed</span> : !after ? <span className="badge danger">integrity check failed</span> : <span className="secret-value revealed" style={{ maxWidth: 260 }}>{after.value || '(empty)'}</span>}</td>
                   </tr>
                 ))}
               </tbody>

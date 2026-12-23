@@ -110,6 +110,12 @@ public class ProjectController {
         return projects.detail(Principals.user(), projectId);
     }
 
+    @PutMapping("/projects/{projectId}/environments/{envId}/my-grant")
+    public ProjectDetail resealOwnGrant(@PathVariable UUID projectId, @PathVariable UUID envId, @Valid @RequestBody SetGrantRequest req) {
+        projects.resealOwnGrant(Principals.user(), projectId, envId, req);
+        return projects.detail(Principals.user(), projectId);
+    }
+
     @DeleteMapping("/projects/{projectId}/environments/{envId}/grants/{userId}")
     public ProjectDetail revokeGrant(@PathVariable UUID projectId, @PathVariable UUID envId, @PathVariable UUID userId) {
         projects.revokeGrant(Principals.user(), projectId, envId, userId);

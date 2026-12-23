@@ -1,4 +1,4 @@
-import { generateEnvironmentKey, newId, wipe, wrapEnvKeyForMember } from '@keyvault/crypto';
+import { b64, generateEnvironmentKey, newId, wipe, wrapEnvKeyForMember } from '@keyvault/crypto';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
@@ -74,17 +74,15 @@ function CreateProject({ open, onClose }: { open: boolean; onClose: () => void }
 
   const create = useMutation({
     mutationFn: async () => {
-      const account = vault.account!;
+      const me = vault.account!.identity;
       const projectId = newId();
-      const myPublicKey = vault.bundle!.publicKey;
       const environments = envs.filter((e) => e.on).map((e) => {
         const id = newId();
         const key = generateEnvironmentKey();
-        const wrappedKey = wrapEnvKeyForMember(key, myPublicKey, { projectId, environmentId: id });
+        const wrappedKey = wrapEnvKeyForMember(me, key, b64.encode(me.publicKey), { projectId, environmentId: id }, 1);
         wipe(key);
         return { id, name: e.name, slug: e.slug, wrappedKey };
       });
-      void account;
       return api.projects.create({ id: projectId, name: name.trim(), description: description.trim(), environments });
     },
     onSuccess: (p) => {

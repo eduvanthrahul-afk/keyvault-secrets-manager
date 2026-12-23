@@ -67,13 +67,13 @@ async function main() {
   const pubA = (await alice.c.req('GET', '/api/auth/session')).publicKey;
   await alice.c.req('POST', '/api/projects', {
     id: pid, name: 'payments-api', description: 'e2e', environments: [
-      { id: dev.id, name: 'Development', slug: 'development', wrappedKey: wrapEnvKeyForMember(dev.key, pubA, { projectId: pid, environmentId: dev.id }) },
-      { id: prod.id, name: 'Production', slug: 'production', wrappedKey: wrapEnvKeyForMember(prod.key, pubA, { projectId: pid, environmentId: prod.id }) },
+      { id: dev.id, name: 'Development', slug: 'development', wrappedKey: wrapEnvKeyForMember(alice.account.identity, dev.key, pubA, { projectId: pid, environmentId: dev.id }, 1) },
+      { id: prod.id, name: 'Production', slug: 'production', wrappedKey: wrapEnvKeyForMember(alice.account.identity, prod.key, pubA, { projectId: pid, environmentId: prod.id }, 1) },
     ],
   });
   const put = async (env: { id: string; key: Uint8Array }, name: string, value: string) => {
     const id = newId();
-    await alice.c.req('POST', `/api/environments/${env.id}/secrets`, { secrets: [{ id, ...encryptSecret(env.key, { projectId: pid, environmentId: env.id }, id, { name, value }), keyVersion: 1 }] });
+    await alice.c.req('POST', `/api/environments/${env.id}/secrets`, { secrets: [{ id, ...encryptSecret(env.key, { projectId: pid, environmentId: env.id }, id, { name, value }, 1), keyVersion: 1 }] });
     return id;
   };
   await put(dev, 'STRIPE_KEY', 'sk_test_dev');
@@ -85,7 +85,7 @@ async function main() {
   // unwrap via the stored grant, as the browser does
   const detail = await alice.c.req('GET', `/api/projects/${pid}`);
   const prodView = detail.environments.find((e: any) => e.id === prod.id);
-  const k = unwrapEnvKey(unlocked.identity, prodView.wrappedKey, { projectId: pid, environmentId: prod.id });
+  const k = unwrapEnvKey(unlocked.identity, prodView.wrappedKey, { projectId: pid, environmentId: prod.id }, 1);
   const names = listed.secrets.map((s: any) => decryptSecret(k, { projectId: pid, environmentId: prod.id }, s.id, s).name).sort();
   ok(names.join() === 'DATABASE_URL,STRIPE_KEY', 'grant unwraps and decrypts on the client');
 
@@ -94,11 +94,14 @@ async function main() {
   bob.id = bobInfo.id;
   await alice.c.req('POST', `/api/projects/${pid}/members`, {
     userId: bob.id, role: 'DEVELOPER',
-    grants: [{ environmentId: dev.id, wrappedKey: wrapEnvKeyForMember(dev.key, bobInfo.publicKey, { projectId: pid, environmentId: dev.id }) }],
+    grants: [{ environmentId: dev.id, wrappedKey: wrapEnvKeyForMember(alice.account.identity, dev.key, bobInfo.publicKey, { projectId: pid, environmentId: dev.id }, 1) }],
   });
   const bobDetail = await bob.c.req('GET', `/api/projects/${pid}`);
   const bobDev = bobDetail.environments.find((e: any) => e.id === dev.id);
-  const bobKey = unwrapEnvKey(bob.account.identity, bobDev.wrappedKey, { projectId: pid, environmentId: dev.id });
+  let refused = false;
+  try { unwrapEnvKey(bob.account.identity, bobDev.wrappedKey, { projectId: pid, environmentId: dev.id }, 1); } catch { refused = true; }
+  ok(refused, 'bob refuses the key until he has verified alice');
+  const bobKey = unwrapEnvKey(bob.account.identity, bobDev.wrappedKey, { projectId: pid, environmentId: dev.id }, 1, [pubA]);
   const bobSecrets = await bob.c.req('GET', `/api/environments/${dev.id}/secrets`);
   ok(decryptSecret(bobKey, { projectId: pid, environmentId: dev.id }, bobSecrets.secrets[0].id, bobSecrets.secrets[0]).value === 'sk_test_dev', 'bob decrypts development with his own private key');
   await bob.c.req('GET', `/api/environments/${prod.id}/secrets`, undefined, 403);
@@ -123,11 +126,11 @@ async function main() {
   const newKey = generateEnvironmentKey();
   const ref = { projectId: pid, environmentId: prod.id };
   const rotated = snap.secrets.map((s: any) => ({
-    id: s.id, ...encryptSecret(newKey, ref, s.id, decryptSecret(prod.key, ref, s.id, s)),
-    versions: snap.versions[s.id].map((v: any) => ({ version: v.version, ...encryptSecret(newKey, ref, s.id, decryptSecret(prod.key, ref, s.id, v)) })),
+    id: s.id, ...encryptSecret(newKey, ref, s.id, decryptSecret(prod.key, ref, s.id, s), s.version),
+    versions: snap.versions[s.id].map((v: any) => ({ version: v.version, ...encryptSecret(newKey, ref, s.id, decryptSecret(prod.key, ref, s.id, v), v.version) })),
   }));
   const r = await alice.c.req('POST', `/api/environments/${prod.id}/rotation`, {
-    expectedKeyVersion: 1, grants: [{ userId: alice.id, wrappedKey: wrapEnvKeyForMember(newKey, pubA, ref) }], secrets: rotated,
+    expectedKeyVersion: 1, grants: [{ userId: alice.id, wrappedKey: wrapEnvKeyForMember(alice.account.identity, newKey, pubA, ref, 2) }], secrets: rotated,
   });
   ok(r.newKeyVersion === 2 && r.tokensRevoked === 1, 'rotation re-encrypted everything and revoked the token');
   let cliFailed = false;

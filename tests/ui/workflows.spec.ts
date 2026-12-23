@@ -46,6 +46,10 @@ test('developer proposes a production change, a different admin reviews and appl
   await dev.page.getByLabel('Master password').fill(PASSWORD);
   await dev.page.getByRole('button', { name: 'Unlock', exact: true }).click();
   await dev.page.getByRole('link', { name: 'checkout' }).first().click();
+  // the developer confirms the key really came from the owner before anything opens
+  await expect(dev.page.getByRole('button', { name: 'Confirm and open' })).toBeDisabled();
+  await dev.page.getByLabel(/I've confirmed this fingerprint with Owner/).check();
+  await dev.page.getByRole('button', { name: 'Confirm and open' }).click();
   await dev.page.getByRole('tab', { name: /Production/ }).click();
   await expect(dev.page.getByText(/Production is protected/)).toBeVisible();
   await dev.page.getByRole('button', { name: 'Add secret' }).first().click();

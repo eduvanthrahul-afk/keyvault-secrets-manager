@@ -40,7 +40,7 @@ sequenceDiagram
   B->>S: GET /api/environments/{env}/secrets
   S->>D: check role + grant, append audit event (hash chain)
   S-->>B: ciphertexts only
-  B->>B: XChaCha20-Poly1305 decrypt with AAD(project, env, id, field)
+  B->>B: XChaCha20-Poly1305 decrypt with AAD(project, env, id, field, version)
 ```
 
 ## Backend structure (feature packages)

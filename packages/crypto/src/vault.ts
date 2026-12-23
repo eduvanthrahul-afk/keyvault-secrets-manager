@@ -16,8 +16,10 @@ import {
   generateKey,
   hmacSha256,
   openSealed,
+  openSealedFrom,
   randomBytes,
-  seal,
+  sealedSender,
+  sealFrom,
   sha256,
   type X25519KeyPair,
 } from './primitives';
@@ -32,17 +34,65 @@ export const MAX_SECRET_VALUE_BYTES = 64 * 1024;
 
 export const generateEnvironmentKey = generateKey;
 
-const envKeyAad = (ref: EnvRef) => context('env-key', ref.projectId, ref.environmentId);
+const legacyEnvKeyAad = (ref: EnvRef) => context('env-key', ref.projectId, ref.environmentId);
+// The key version is bound too, so a grant for a retired key cannot be replayed as the current one.
+const envKeyAad = (ref: EnvRef, keyVersion: number) => context('env-key-v2', ref.projectId, ref.environmentId, versionPart(keyVersion));
 
-/** Share an environment key with a member (or yourself) by sealing it to their public key. */
-export function wrapEnvKeyForMember(envKey: Uint8Array, memberPublicKeyB64: string, ref: EnvRef): string {
-  return seal(fromB64u(memberPublicKeyB64), envKey, envKeyAad(ref));
+function versionPart(v: number): string {
+  if (!Number.isSafeInteger(v) || v < 1) throw new CryptoError('Invalid version number');
+  return String(v);
 }
 
-export function unwrapEnvKey(identity: X25519KeyPair, wrapped: string, ref: EnvRef): Uint8Array {
-  const key = openSealed(identity, wrapped, envKeyAad(ref));
+/**
+ * Share an environment key with a member (or yourself). `sender` is your own identity: the recipient
+ * can verify that the key came from you and was not planted by the server.
+ */
+export function wrapEnvKeyForMember(sender: X25519KeyPair, envKey: Uint8Array, memberPublicKeyB64: string, ref: EnvRef, keyVersion: number): string {
+  return sealFrom(sender, fromB64u(memberPublicKeyB64), envKey, envKeyAad(ref, keyVersion));
+}
+
+/** Who a wrapped key claims to come from (base64url public key), or null for the old unauthenticated format. */
+export function grantSender(wrapped: string): string | null {
+  const s = sealedSender(wrapped);
+  return s && toB64u(s);
+}
+
+export class UntrustedGrantError extends CryptoError {}
+
+/** Opens a grant made by you or by one of `trustedSenders` (public keys you verified). Refuses everything else. */
+export function unwrapEnvKey(identity: X25519KeyPair, wrapped: string, ref: EnvRef, keyVersion: number, trustedSenders: Iterable<string> = []): Uint8Array {
+  const sender = grantSender(wrapped);
+  if (!sender || (sender !== toB64u(identity.publicKey) && ![...trustedSenders].includes(sender))) {
+    throw new UntrustedGrantError('This environment key was not shared by someone you have verified');
+  }
+  return unwrapUnverifiedEnvKey(identity, wrapped, ref, keyVersion);
+}
+
+/**
+ * Opens a grant WITHOUT checking who made it, including the old anonymous format. Only for the flow
+ * where the user explicitly confirms the source; re-wrap the result for yourself afterwards.
+ */
+export function unwrapUnverifiedEnvKey(identity: X25519KeyPair, wrapped: string, ref: EnvRef, keyVersion: number): Uint8Array {
+  const key = grantSender(wrapped)
+    ? openSealedFrom(identity, wrapped, envKeyAad(ref, keyVersion))
+    : openSealed(identity, wrapped, legacyEnvKeyAad(ref));
   if (key.length !== 32) throw new CryptoError('Unexpected environment key length');
   return key;
+}
+
+// ------------------------------------------------------------- verified keys
+// Public keys the user has verified out-of-band, by user id. Encrypted under the account key so the
+// server can store it but not add to it. Withholding it only makes the client ask again.
+
+export type Keyring = Record<string, string>;
+const KEYRING_AAD = context('keyring');
+
+export function encryptKeyring(accountKey: Uint8Array, keyring: Keyring): string {
+  return encrypt(accountKey, utf8(JSON.stringify(keyring)), KEYRING_AAD);
+}
+
+export function decryptKeyring(accountKey: Uint8Array, ciphertext: string): Keyring {
+  return JSON.parse(fromUtf8(decrypt(accountKey, ciphertext, KEYRING_AAD))) as Keyring;
 }
 
 export interface SecretPlaintext {
@@ -58,8 +108,13 @@ export interface SecretCiphertext {
   nameIndex: string;
 }
 
-const fieldAad = (ref: EnvRef, secretId: string, field: string) =>
+// kv1 secrets are bound to project, environment, secret and field. kv2 adds the version, so an old
+// value cannot be relabelled as a newer version.
+const V2 = 'kv2.';
+const legacyFieldAad = (ref: EnvRef, secretId: string, field: string) =>
   context('secret', ref.projectId, ref.environmentId, secretId, field);
+const fieldAad = (ref: EnvRef, secretId: string, field: string, version: number) =>
+  context('secret-v2', ref.projectId, ref.environmentId, secretId, field, versionPart(version));
 
 export function blindIndex(envKey: Uint8Array, name: string): string {
   const k = deriveSubkey(envKey, 'blind-index');
@@ -75,12 +130,14 @@ export function validateSecret(s: SecretPlaintext): void {
   if (utf8(s.value).length > MAX_SECRET_VALUE_BYTES) throw new CryptoError('Secret value exceeds 64 KiB');
 }
 
-export function encryptSecret(envKey: Uint8Array, ref: EnvRef, secretId: string, s: SecretPlaintext): SecretCiphertext {
+/** `version` is the version this write will become: 1 for a new secret, current + 1 for a change. */
+export function encryptSecret(envKey: Uint8Array, ref: EnvRef, secretId: string, s: SecretPlaintext, version: number): SecretCiphertext {
   validateSecret(s);
+  const enc = (field: string, text: string) => encrypt(envKey, utf8(text), fieldAad(ref, secretId, field, version), V2);
   return {
-    nameCiphertext: encrypt(envKey, utf8(s.name), fieldAad(ref, secretId, 'name')),
-    valueCiphertext: encrypt(envKey, utf8(s.value), fieldAad(ref, secretId, 'value')),
-    commentCiphertext: s.comment ? encrypt(envKey, utf8(s.comment), fieldAad(ref, secretId, 'comment')) : null,
+    nameCiphertext: enc('name', s.name),
+    valueCiphertext: enc('value', s.value),
+    commentCiphertext: s.comment ? enc('comment', s.comment) : null,
     nameIndex: blindIndex(envKey, s.name),
   };
 }
@@ -89,12 +146,17 @@ export function decryptSecret(
   envKey: Uint8Array,
   ref: EnvRef,
   secretId: string,
-  c: Pick<SecretCiphertext, 'nameCiphertext' | 'valueCiphertext' | 'commentCiphertext'>,
+  c: Pick<SecretCiphertext, 'nameCiphertext' | 'valueCiphertext' | 'commentCiphertext'> & { version: number },
 ): SecretPlaintext {
+  // One format per secret: a server must not mix an old kv1 value with a current kv2 name.
+  const v2 = c.nameCiphertext.startsWith(V2);
+  const dec = (field: string, ct: string) => fromUtf8(v2
+    ? decrypt(envKey, ct, fieldAad(ref, secretId, field, c.version), V2)
+    : decrypt(envKey, ct, legacyFieldAad(ref, secretId, field)));
   return {
-    name: fromUtf8(decrypt(envKey, c.nameCiphertext, fieldAad(ref, secretId, 'name'))),
-    value: fromUtf8(decrypt(envKey, c.valueCiphertext, fieldAad(ref, secretId, 'value'))),
-    comment: c.commentCiphertext ? fromUtf8(decrypt(envKey, c.commentCiphertext, fieldAad(ref, secretId, 'comment'))) : '',
+    name: dec('name', c.nameCiphertext),
+    value: dec('value', c.valueCiphertext),
+    comment: c.commentCiphertext ? dec('comment', c.commentCiphertext) : '',
   };
 }
 
@@ -166,39 +228,56 @@ export function openSend(ciphertext: string, keyB64: string): string {
   return fromUtf8(decrypt(fromB64u(keyB64), ciphertext, SEND_AAD));
 }
 
-/** Parse a .env file into name/value pairs (supports quotes, comments, `export` prefix). */
+/** Parse a .env file into name/value pairs (supports quotes, multi-line values, comments, `export` prefix). */
 export function parseDotenv(text: string): SecretPlaintext[] {
   const out: SecretPlaintext[] = [];
-  const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!.trim();
-    if (!line || line.startsWith('#')) continue;
-    const m = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/.exec(line);
-    if (!m) continue;
-    let value = m[2]!;
-    const q = value[0];
-    if ((q === '"' || q === "'") && !value.endsWith(q)) {
-      // multi-line quoted value
-      while (i + 1 < lines.length && !value.endsWith(q!)) value += '\n' + lines[++i];
-    }
-    if (q === '"' && value.endsWith('"') && value.length >= 2) {
-      value = value.slice(1, -1).replace(/\\n/g, '\n').replace(/\\"/g, '"');
-    } else if (q === "'" && value.endsWith("'") && value.length >= 2) {
-      value = value.slice(1, -1);
+  const src = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const line = /^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)[ \t]*=[ \t]*/;
+  let pos = 0;
+  while (pos < src.length) {
+    const nl = src.indexOf('\n', pos);
+    const end = nl === -1 ? src.length : nl;
+    const m = line.exec(src.slice(pos, end));
+    if (!m) { pos = end + 1; continue; }
+    const start = pos + m[0].length;
+    const quoted = readQuoted(src, start);
+    if (quoted) {
+      out.push({ name: m[1]!, value: quoted.value });
+      pos = quoted.next;
     } else {
-      value = value.replace(/\s+#.*$/, '').trim();
+      out.push({ name: m[1]!, value: src.slice(src.indexOf('=', pos) + 1, end).replace(/\s+#.*$/, '').trim() });
+      pos = end + 1;
     }
-    out.push({ name: m[1]!, value });
   }
   return out;
 }
 
+/**
+ * Reads a quoted value that may span lines. Returns null unless the closing quote is followed only by
+ * whitespace or a comment, so a stray quote stays part of its own line and never swallows the next ones.
+ */
+function readQuoted(src: string, start: number): { value: string; next: number } | null {
+  const q = src[start];
+  if (q !== '"' && q !== "'") return null;
+  let i = start + 1;
+  while (i < src.length && src[i] !== q) i += q === '"' && src[i] === '\\' ? 2 : 1;
+  if (i >= src.length) return null;
+  const nl = src.indexOf('\n', i);
+  const end = nl === -1 ? src.length : nl;
+  if (!/^\s*(#.*)?$/.test(src.slice(i + 1, end))) return null;
+  const raw = src.slice(start + 1, i);
+  // Unknown escapes keep their backslash, so "C:\Users" survives.
+  const value = q === "'" ? raw : raw.replace(/\\([nr"\\])/g, (_, c: string) => (c === 'n' ? '\n' : c === 'r' ? '\r' : c));
+  return { value, next: end + 1 };
+}
+
 export function toDotenv(secrets: SecretPlaintext[]): string {
-  return secrets
-    .map((s) => {
-      const needsQuotes = /[\s#"'\\]|\n/.test(s.value) || s.value === '';
-      const v = needsQuotes ? `"${s.value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n')}"` : s.value;
-      return `${s.name}=${v}`;
-    })
-    .join('\n') + '\n';
+  return secrets.map((s) => `${s.name}=${quoteDotenv(s.value)}`).join('\n') + '\n';
+}
+
+function quoteDotenv(v: string): string {
+  if (v !== '' && !/[\s#"'\\]/.test(v)) return v;
+  // Single quotes are literal in every dotenv reader, so prefer them when there is something to escape.
+  if (/["\\]/.test(v) && !/['\r\n]/.test(v)) return `'${v}'`;
+  return `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r')}"`;
 }

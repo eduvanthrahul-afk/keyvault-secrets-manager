@@ -2,20 +2,40 @@
 // localStorage, sessionStorage, IndexedDB or cookies. Reloading the tab or idling locks the vault.
 
 import {
+  b64,
   createAccount,
+  decryptKeyring,
+  decryptSecret,
   deriveLoginKeys,
+  encryptKeyring,
+  grantSender,
   unlockAccount,
   unlockFromAccountKey,
   unwrapAccountKeyWithPasskey,
   unwrapEnvKey,
   wipe,
+  type Keyring,
+  type SecretPlaintext,
   type UnlockedAccount,
 } from '@keyvault/crypto';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { api, ApiError, type EnvironmentView, type SessionBundle } from './api';
+import { api, ApiError, type EnvironmentView, type SecretView, type SessionBundle } from './api';
+import { isOldKey, isOldSecret, remember } from './freshness';
 import { assertPasskey } from './passkey';
 
 type Status = 'loading' | 'signed-out' | 'locked' | 'unlocked';
+
+/**
+ * Where an environment key came from. Only 'trusted' keys are ever used:
+ * 'unverified' = shared by someone not verified yet, 'legacy' = shared before senders were recorded,
+ * 'old' = older than one this browser already used, 'broken' = cannot be opened.
+ */
+export type KeyTrust = 'trusted' | 'unverified' | 'legacy' | 'old' | 'broken';
+/** 'changed' = differs from the key verified earlier. Never legitimate: a user's key is permanent. */
+export type KeyStatus = 'verified' | 'unverified' | 'changed';
+interface Person { userId: string; publicKey: string }
+/** `old`: the server sent an older version than this browser has seen. `plain` is null if old or tampered. */
+export interface OpenedSecret { view: SecretView; plain: SecretPlaintext | null; old: boolean }
 
 interface VaultApi {
   status: Status;
@@ -32,6 +52,14 @@ interface VaultApi {
   /** Re-derives the auth key for "confirm your password" flows. */
   authKeyFor(password: string): Promise<string>;
   envKey(projectId: string, env: EnvironmentView): Uint8Array;
+  keyTrust(projectId: string, env: EnvironmentView): KeyTrust;
+  /** Decrypts an environment's current secrets, refusing any the server has rolled back. */
+  openSecrets(projectId: string, env: EnvironmentView, secrets: SecretView[]): OpenedSecret[];
+  keyStatus(person: Person): KeyStatus;
+  /** Records public keys the user has just verified out-of-band. */
+  verifyKeys(people: Person[]): Promise<void>;
+  /** Re-evaluates trust after local freshness data was cleared. */
+  recheck(): void;
   refresh(): Promise<void>;
 }
 
@@ -44,6 +72,11 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [account, setAccount] = useState<UnlockedAccount | null>(null);
   const envKeys = useRef(new Map<string, Uint8Array>());
   const pendingKek = useRef<Uint8Array | null>(null);
+  const [epoch, setEpoch] = useState(0);
+  const keyring = useMemo<Keyring>(() => {
+    if (!account || !bundle?.keyring) return {};
+    try { return decryptKeyring(account.accountKey, bundle.keyring); } catch { return {}; } // unreadable: verify again
+  }, [account, bundle?.keyring]);
 
   const clearKeys = useCallback(() => {
     setAccount((a) => {
@@ -204,17 +237,73 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     envKey(projectId, env) {
       if (!account) throw new Error('Vault is locked');
       if (!env.wrappedKey) throw new Error(`You have not been granted access to ${env.name}`);
-      const cacheKey = `${env.id}:${env.grantKeyVersion}`;
+      const userId = bundle!.user.id;
+      const version = env.grantKeyVersion!;
+      if (isOldKey(userId, env.id, version)) throw new Error(`The server sent an older key for ${env.name}`);
+      const cacheKey = `${env.id}:${version}`;
       let key = envKeys.current.get(cacheKey);
       if (!key) {
-        key = unwrapEnvKey(account.identity, env.wrappedKey, { projectId, environmentId: env.id });
+        key = unwrapEnvKey(account.identity, env.wrappedKey, { projectId, environmentId: env.id }, version, Object.values(keyring));
         envKeys.current.set(cacheKey, key);
+        remember(userId, env.id, version, []);
       }
       return key;
     },
 
+    keyTrust(projectId, env) {
+      try {
+        const sender = grantSender(env.wrappedKey!);
+        if (isOldKey(bundle!.user.id, env.id, env.grantKeyVersion!)) return 'old';
+        if (!sender) return 'legacy';
+        if (sender !== b64.encode(account!.identity.publicKey) && !Object.values(keyring).includes(sender)) return 'unverified';
+        this.envKey(projectId, env);
+        return 'trusted';
+      } catch {
+        return 'broken';
+      }
+    },
+
+    openSecrets(projectId, env, secrets) {
+      const key = this.envKey(projectId, env);
+      const userId = bundle!.user.id;
+      const rolledBack = isOldSecret(userId, env.id);
+      const opened = secrets.map((view): OpenedSecret => {
+        if (rolledBack(view)) return { view, plain: null, old: true };
+        try {
+          return { view, plain: decryptSecret(key, { projectId, environmentId: env.id }, view.id, view), old: false };
+        } catch {
+          return { view, plain: null, old: false };
+        }
+      });
+      remember(userId, env.id, env.grantKeyVersion!, opened.filter((o) => o.plain).map((o) => o.view));
+      return opened;
+    },
+
+    keyStatus({ userId, publicKey }) {
+      const known = keyring[userId];
+      return !known ? 'unverified' : known === publicKey ? 'verified' : 'changed';
+    },
+
+    async verifyKeys(people) {
+      if (!account) throw new Error('Vault is locked');
+      // Start from the stored copy so keys verified on another device meanwhile are kept.
+      const latest = await api.auth.session();
+      let stored: Keyring = {};
+      try { if (latest.keyring) stored = decryptKeyring(account.accountKey, latest.keyring); } catch { /* unreadable: rebuild */ }
+      const next: Keyring = { ...stored, ...keyring };
+      for (const p of people) {
+        if (next[p.userId] && next[p.userId] !== p.publicKey) throw new Error('This key is different from the one you verified before');
+        next[p.userId] = p.publicKey;
+      }
+      const sealed = encryptKeyring(account.accountKey, next);
+      await api.account.saveKeyring(sealed);
+      setBundle((b) => b && { ...b, keyring: sealed });
+    },
+
+    recheck: () => setEpoch((n) => n + 1),
+
     refresh,
-  }), [status, bundle, account, finishLogin, clearKeys, refresh]);
+  }), [status, bundle, account, keyring, epoch, finishLogin, clearKeys, refresh]);
 
   return <VaultContext.Provider value={value}>{children}</VaultContext.Provider>;
 }

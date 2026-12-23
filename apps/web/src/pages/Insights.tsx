@@ -1,4 +1,4 @@
-import { analyzeHealth, decryptSecret, diffEnvironments, encryptSecret, newId, type DiffCell, type Finding, type HealthEnvironment, type Severity } from '@keyvault/crypto';
+import { analyzeHealth, diffEnvironments, encryptSecret, newId, type DiffCell, type Finding, type HealthEnvironment, type Severity } from '@keyvault/crypto';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { mustPropose } from './Secrets';
 import { useToast } from '../components/ui';
@@ -21,16 +21,8 @@ function useDecryptedEnvironments() {
     if (loading) return [];
     return envs.map((env, i) => {
       const res = queries[i]!.data;
-      const key = vault.envKey(project.id, env);
-      const ref = { projectId: project.id, environmentId: env.id };
-      const secrets = (res?.secrets ?? []).flatMap((s) => {
-        try {
-          const p = decryptSecret(key, ref, s.id, s);
-          return [{ name: p.name, value: p.value, updatedAt: s.updatedAt }];
-        } catch {
-          return [];
-        }
-      });
+      const secrets = vault.openSecrets(project.id, env, res?.secrets ?? [])
+        .flatMap(({ view, plain }) => (plain ? [{ name: plain.name, value: plain.value, updatedAt: view.updatedAt }] : []));
       return { slug: env.slug, name: env.name, secrets };
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -182,7 +174,7 @@ function AddFromOther({ name, target, rows, envs }: { name: string; target: stri
       const cell = rows[srcIndex] as { present: true; value: string };
       const ref = { projectId: project.id, environmentId: targetEnv.id };
       const id = newId();
-      const ct = encryptSecret(vault.envKey(project.id, targetEnv), ref, id, { name, value: cell.value });
+      const ct = encryptSecret(vault.envKey(project.id, targetEnv), ref, id, { name, value: cell.value }, 1);
       if (mustPropose(project.role, targetEnv)) {
         await api.changeRequests.create(targetEnv.id, `Add ${name} (copied from ${source!.name})`, targetEnv.keyVersion, [{ op: 'CREATE', secretId: id, ...ct }]);
         return 'proposed';

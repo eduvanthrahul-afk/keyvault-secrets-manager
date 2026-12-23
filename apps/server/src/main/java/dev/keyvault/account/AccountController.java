@@ -74,6 +74,18 @@ public class AccountController {
         return ResponseEntity.noContent().build();
     }
 
+    public record KeyringRequest(
+            @jakarta.validation.constraints.NotBlank
+            @jakarta.validation.constraints.Pattern(regexp = dev.keyvault.common.Validation.ENVELOPE)
+            @jakarta.validation.constraints.Size(max = dev.keyvault.common.Validation.MAX_VALUE_CT) String keyring) {}
+
+    /** Stores the user's encrypted list of verified public keys. Opaque to the server. */
+    @PutMapping("/keyring")
+    public ResponseEntity<Void> updateKeyring(@Valid @RequestBody KeyringRequest req) {
+        users.updateKeyring(Principals.user().userId(), req.keyring());
+        return ResponseEntity.noContent().build();
+    }
+
     // ---------------------------------------------------------------- sessions
 
     @GetMapping("/sessions")

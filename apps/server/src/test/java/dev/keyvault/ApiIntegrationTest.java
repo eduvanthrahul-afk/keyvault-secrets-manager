@@ -113,6 +113,37 @@ class ApiIntegrationTest {
         return m;
     }
 
+    @Test
+    void confirmingOwnGrantAndKeyring() throws Exception {
+        Account owner = register("owner");
+        Account viewer = register("viewer");
+        Account stranger = register("stranger");
+        Project p = createProject(owner);
+        String dev = p.envIds().get(0);
+        String prod = p.envIds().get(1);
+        call(post("/api/projects/" + p.id() + "/members"), owner, Map.of("userId", viewer.userId(), "role", "VIEWER",
+                "grants", List.of(Map.of("environmentId", dev, "wrappedKey", sealed()))), 200);
+        String mine = "kv2s." + Codec.randomToken(136);
+        Map<String, Object> body = Map.of("wrappedKey", mine, "keyVersion", 1);
+        String base = "/api/projects/" + p.id() + "/environments/";
+        // a viewer may replace their own copy, and only theirs
+        JsonNode view = call(put(base + dev + "/my-grant"), viewer, body, 200);
+        assertThat(view.at("/environments/0/wrappedKey").asText()).isEqualTo(mine);
+        assertThat(call(get("/api/projects/" + p.id()), owner, null, 200).at("/environments/0/wrappedKey").asText()).isNotEqualTo(mine);
+        // never a way to gain access, cross projects, or store a retired key
+        call(put(base + prod + "/my-grant"), viewer, body, 403);
+        call(put(base + dev + "/my-grant"), stranger, body, 404);
+        call(put("/api/projects/" + createProject(viewer).id() + "/environments/" + dev + "/my-grant"), viewer, body, 404);
+        call(put(base + dev + "/my-grant"), viewer, Map.of("wrappedKey", mine, "keyVersion", 2), 409);
+
+        assertThat(call(get("/api/auth/session"), viewer, null, 200).get("keyring").isNull()).isTrue();
+        String ring = env();
+        call(put("/api/account/keyring"), viewer, Map.of("keyring", ring), 204);
+        call(put("/api/account/keyring"), viewer, Map.of("keyring", "{}"), 400);
+        assertThat(call(get("/api/auth/session"), viewer, null, 200).get("keyring").asText()).isEqualTo(ring);
+        assertThat(call(get("/api/auth/session"), owner, null, 200).get("keyring").isNull()).isTrue();
+    }
+
     // ------------------------------------------------------------------ auth
 
     @Test
@@ -270,11 +301,21 @@ class ApiIntegrationTest {
         // stale write (lost update) is rejected
         call(put("/api/environments/" + env + "/secrets/" + sid), a, upd, 409);
 
-        call(post("/api/environments/" + env + "/secrets/" + sid + "/rollback"), a, Map.of("toVersion", 1, "expectedVersion", 2), 200);
+        call(post("/api/environments/" + env + "/secrets/" + sid + "/rollback"), a, Map.of("toVersion", 1, "expectedVersion", 2), 400);
+        Map<String, Object> restore = secret(sid);
+        restore.remove("id");
+        restore.put("toVersion", 1);
+        restore.put("expectedVersion", 2);
+        String rollback = "/api/environments/" + env + "/secrets/" + sid + "/rollback";
+        call(post(rollback), a, restore, 200);
+        call(post(rollback), a, restore, 409); // already applied
+        restore.put("toVersion", 99);
+        restore.put("expectedVersion", 3);
+        call(post(rollback), a, restore, 404);
         JsonNode versions = call(get("/api/environments/" + env + "/secrets/" + sid + "/versions"), a, null, 200);
         assertThat(versions).hasSize(3);
         assertThat(versions.get(0).get("changeType").asText()).isEqualTo("ROLLBACK");
-        assertThat(versions.get(0).get("valueCiphertext").asText()).isEqualTo(s.get("valueCiphertext"));
+        assertThat(versions.get(0).get("valueCiphertext").asText()).isEqualTo(restore.get("valueCiphertext"));
 
         // stale key version rejected
         Map<String, Object> stale = secret(uuid());
