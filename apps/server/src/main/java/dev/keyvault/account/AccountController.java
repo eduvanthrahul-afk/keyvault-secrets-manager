@@ -11,9 +11,17 @@ import dev.keyvault.auth.SessionService;
 import dev.keyvault.auth.SessionService.SessionView;
 import dev.keyvault.auth.TotpService;
 import dev.keyvault.common.ApiException;
+import dev.keyvault.common.Codec;
+import dev.keyvault.common.Validation;
 import dev.keyvault.user.UserRecord;
 import dev.keyvault.user.UserRepository;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -85,6 +93,40 @@ public class AccountController {
     @PutMapping("/keyring")
     public ResponseEntity<Void> updateKeyring(@Valid @RequestBody KeyringRequest req) {
         users.updateKeyring(Principals.user().userId(), req.keyring());
+        return ResponseEntity.noContent().build();
+    }
+
+    public record IdentityGrant(
+            @NotBlank @Pattern(regexp = Validation.UUID) String environmentId,
+            @Min(1) int keyVersion,
+            @NotBlank @Pattern(regexp = Validation.SEALED) @Size(max = Validation.MAX_SEALED) String wrappedKey) {}
+
+    public record UpgradeIdentityRequest(
+            @NotBlank @Pattern(regexp = Validation.KEY_32) String currentAuthKey,
+            @NotBlank @Pattern(regexp = Validation.BRAIDED_PUBLIC_KEY) String publicKey,
+            @NotBlank @Pattern(regexp = Validation.ENVELOPE) @Size(max = Validation.MAX_SMALL_CT) String protectedPrivateKey,
+            @NotNull @Size(max = 200) List<@Valid IdentityGrant> grants) {}
+
+    /**
+     * Replaces a pre-v3 X25519 identity with a braided one that keeps the same X25519 part, and the caller's own
+     * grants with copies sealed under it, all or nothing. Works once per account: identities are otherwise permanent.
+     */
+    @PutMapping("/identity")
+    @Transactional
+    public ResponseEntity<Void> upgradeIdentity(@Valid @RequestBody UpgradeIdentityRequest req) {
+        var p = Principals.user();
+        UserRecord u = auth.reauthenticate(p.userId(), req.currentAuthKey());
+        byte[] next = Codec.fromB64u(req.publicKey());
+        boolean sameCurveKey = Arrays.equals(Arrays.copyOf(next, 32), Codec.fromB64u(u.publicKey()));
+        if (u.publicKey().length() != 43 || !sameCurveKey || !users.upgradeIdentity(u.id(), u.publicKey(), req.publicKey(), req.protectedPrivateKey())) {
+            throw ApiException.conflict("identity_upgraded", "This identity can't be upgraded");
+        }
+        for (IdentityGrant g : req.grants()) {
+            int n = db.sql("UPDATE environment_key_grants SET wrapped_key = ?, granted_by = ? WHERE environment_id = ? AND user_id = ? AND key_version = ?")
+                    .params(g.wrappedKey(), u.id(), UUID.fromString(g.environmentId()), u.id(), g.keyVersion()).update();
+            if (n == 0) throw ApiException.conflict("stale_key", "An environment key changed meanwhile; try again");
+        }
+        audit.record(Event.of(actor(p), null, "account.identity_upgraded").details(Map.of("grants", req.grants().size())));
         return ResponseEntity.noContent().build();
     }
 
