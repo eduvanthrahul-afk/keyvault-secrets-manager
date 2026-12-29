@@ -144,6 +144,35 @@ class ApiIntegrationTest {
         assertThat(call(get("/api/auth/session"), owner, null, 200).get("keyring").isNull()).isTrue();
     }
 
+    @Test
+    void identityUpgradesOnceAndOnlyForItsOwner() throws Exception {
+        Account a = register("classic");
+        Account other = register("other");
+        Project p = createProject(a);
+        String env = p.envIds().get(0);
+        byte[] curve = Codec.fromB64u(call(get("/api/auth/session"), a, null, 200).get("publicKey").asText());
+        byte[] braided = java.util.Arrays.copyOf(curve, 1632);
+        braided[1631] = 7;
+        String next = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(braided);
+        String seal = "kv3s." + Codec.randomToken(20_400);
+        java.util.function.BiFunction<String, String, Map<String, Object>> body = (key, envId) -> Map.of("currentAuthKey", a.authKey(),
+                "publicKey", key, "protectedPrivateKey", env(), "grants", List.of(Map.of("environmentId", envId, "keyVersion", 1, "wrappedKey", seal)));
+
+        Map<String, Object> wrongPassword = new HashMap<>(body.apply(next, env));
+        wrongPassword.put("currentAuthKey", key32());
+        mvc.perform(api(put("/api/account/identity"), a, wrongPassword)).andExpect(status().is4xxClientError());
+        // a different curve key would be a new identity, not an upgrade
+        call(put("/api/account/identity"), a, body.apply(Codec.randomToken(1632), env), 409);
+        // someone else's environment: nothing at all may change
+        call(put("/api/account/identity"), a, body.apply(next, createProject(other).envIds().get(0)), 409);
+        assertThat(call(get("/api/auth/session"), a, null, 200).get("publicKey").asText()).hasSize(43);
+
+        call(put("/api/account/identity"), a, body.apply(next, env), 204);
+        assertThat(call(get("/api/auth/session"), a, null, 200).get("publicKey").asText()).isEqualTo(next);
+        assertThat(call(get("/api/projects/" + p.id()), a, null, 200).at("/environments/0/wrappedKey").asText()).isEqualTo(seal);
+        call(put("/api/account/identity"), a, body.apply(next, env), 409);
+    }
+
     // ------------------------------------------------------------------ auth
 
     @Test
