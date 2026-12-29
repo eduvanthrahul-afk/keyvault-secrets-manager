@@ -55,9 +55,8 @@ export const canBeGuardian = (publicKey: string): boolean => isBraidPublicKey(fr
 type KeyPair = ReturnType<typeof generateKeyPair>;
 
 function sealJson(sender: KeyPair, recipientPublicKey: string, value: unknown, aad: Uint8Array): string {
-  if (!canBeGuardian(recipientPublicKey) || !isBraidPublicKey(sender.publicKey)) {
-    throw new CryptoError('Everyone involved has to sign in once to upgrade their identity first');
-  }
+  if (!isBraidPublicKey(sender.publicKey)) throw new CryptoError('Your key needs an upgrade first. Lock your vault, unlock it with your master password and try again');
+  if (!canBeGuardian(recipientPublicKey)) throw new CryptoError('They have to sign in once to upgrade their key first');
   const plain = utf8(JSON.stringify(value));
   try {
     return sealFrom(sender, fromB64u(recipientPublicKey), plain, aad);

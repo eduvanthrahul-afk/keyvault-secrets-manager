@@ -8,7 +8,7 @@ import { KeyChanged, VerifyIdentity } from '../components/KeyTrust';
 import { Quorum } from '../components/Quorum';
 import { Button, CopyButton, Field, Icon, Modal, Spinner, downloadText, errorMessage, timeAgo, useToast } from '../components/ui';
 import { api, type GuardianCandidate, type GuardianSetView, type GuardianState } from '../lib/api';
-import { openHeld, useGuardianOverview, useHeldShares, type Held } from '../lib/guardians';
+import { keyTrust, openHeld, useGuardianOverview, useHeldShares, type Held } from '../lib/guardians';
 import { useVault } from '../lib/vault';
 import '../styles/guardians.css';
 
@@ -167,10 +167,10 @@ function SetUpDialog({ open, previous, onClose }: { open: boolean; previous: Gua
   useEffect(() => { if (open) setPicked(new Set(previous?.guardians.flatMap((g) => (g.userId && g.state !== 'LEFT' ? [g.userId] : [])))); }, [open]);
   const flip = (set: Set<string>, id: string, on: boolean) => { const n = new Set(set); if (on) n.add(id); else n.delete(id); return n; };
 
-  const people = (candidates.data ?? []).filter((c) => picked.has(c.userId) && canBeGuardian(c.publicKey) && vault.keyStatus(c) !== 'changed');
+  const people = (candidates.data ?? []).filter((c) => picked.has(c.userId) && canBeGuardian(c.publicKey) && keyTrust(vault, c) !== 'changed');
   const total = people.length;
   const need = Math.min(chosenNeed ?? Math.floor(total / 2) + 1, total);
-  const unchecked = people.filter((p) => vault.keyStatus(p) !== 'verified' && !checked.has(p.userId));
+  const unchecked = people.filter((p) => keyTrust(vault, p) !== 'verified' && !checked.has(p.userId));
 
   const save = useMutation({
     mutationFn: async () => {
@@ -251,7 +251,7 @@ function SetUpDialog({ open, previous, onClose }: { open: boolean; previous: Gua
 function PickRow({ person, picked, full, checked, onPick, onCheck }: {
   person: GuardianCandidate; picked: boolean; full: boolean; checked: boolean; onPick: (on: boolean) => void; onCheck: (on: boolean) => void;
 }) {
-  const status = useVault().keyStatus(person);
+  const status = keyTrust(useVault(), person);
   const outdated = !canBeGuardian(person.publicKey);
   const blocked = outdated || status === 'changed';
   return (
