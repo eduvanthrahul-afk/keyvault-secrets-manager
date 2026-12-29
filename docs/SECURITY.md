@@ -25,7 +25,7 @@ recovery key (32 B random, shown once as KV1-XXXXX-…, with checksum)
   └─ HKDF "recovery-kek"  ─► second wrap of the Account Key
 
 Account Key (32 B random)
-  └─ wraps the braided identity: X25519 + ML-KEM-1024 + SLH-DSA private keys
+  └─ wraps the braided identity: X25519 and X-Wing (X25519 + ML-KEM-768) private keys
 
 Environment Key (32 B random, one per environment, versioned)
   ├─ sealed to each member's identity           (braided seal, see below; AAD = project | env | key version)
@@ -51,20 +51,19 @@ Environment Key (32 B random, one per environment, versioned)
 Passwords, secrets, access tokens, passkeys and one-time links use only symmetric cryptography and hashes with 256-bit keys, which quantum computers do not meaningfully threaten. Sharing an environment key with a person is the one step that needs public-key cryptography, so it is the one step where an attacker could record data today and open it once the maths falls. Version 3 no longer bets that step on a single idea:
 
 ```
-                      ┌─ X25519 (ephemeral and sender-static)   elliptic curves
- environment key ◄────┼─ ML-KEM-1024 (FIPS 203)                 module lattices
-   sealed under       └─ offline phrase (optional, 128 bits)    no public-key maths at all
-   ONE key = HKDF-SHA256(all shared secrets, salt = hash of the whole transcript)
- signed with            SLH-DSA-SHA2-128f (FIPS 205)            hash functions only
+                      ┌─ X-Wing = X25519 + ML-KEM-768 (FIPS 203)   reading a recorded seal takes a break of BOTH
+ environment key ◄────┼─ X25519 with the sender's long-term key    proves who shared it
+   sealed under       └─ offline phrase (optional, 128 bits)       no public-key maths at all
+   HKDF-SHA256(all shared secrets, salt = hash of the whole transcript), then XChaCha20-Poly1305
 ```
 
-- **Reading** a recorded seal takes a break of every strand in it. **Forging** one takes a break of X25519 *and* of the hash-based signature. Tests simulate each break separately (`packages/crypto/test/braid.test.ts`).
-- **Why not just switch to ML-KEM.** It is the standard answer to quantum computers, but it is young, and results published in November 2026 reduced confidence in lattices without coming near the real parameters. If one strand falls, the others still hold. For the same reason the signature is hash-based and not another lattice scheme.
-- **Offline phrase.** An admin can rotate an environment key with a phrase that members pass on in person or by phone. It is mixed into every seal, so public-key cryptography alone can no longer open the key. Clients remember, in the encrypted keyring, that an environment requires it and refuse a key that arrives without it.
-- **Nothing here is a home-made cipher.** The primitives are public standards. What is specific to KeyVault is how they are combined, and that combination is deliberately simple: one KDF over all secrets, bound to the full transcript.
+- **Two unrelated kinds of maths.** X25519 is well studied but falls to a large quantum computer. ML-KEM is made to resist one but is young, and results published in November 2026 reduced confidence in lattices without coming near the real parameters. If one falls, the other still protects what was recorded.
+- **A published recipe.** The two are combined by [X-Wing](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-10), which has a security proof and test vectors. The sender's key and the phrase are added the way HPKE (RFC 9180) does in its auth and PSK modes. Nothing here is a home-made cipher.
+- **No post-quantum signature, on purpose.** Data recorded today can be attacked later, so secrecy has to be ready now. Faking a sender only works live, with a quantum computer that breaks X25519 while the seal is in use, so it can wait. A signature would add algorithms, code and about 24 KB to every shared key for an attack nobody can run.
+- **Offline phrase.** An admin can rotate an environment key with a phrase that members pass on in person or by phone. It is mixed into every seal, so public-key cryptography alone can no longer open the key. Clients remember, in the encrypted keyring, that an environment requires it and refuse a key that arrives without it. Most teams don't need it.
 - **Upgrading.** An account from before v3 gets new keys the next time its owner signs in with their password. The X25519 part stays so existing grants open, and teammates are asked to verify the new fingerprint. Seals recorded *before* the upgrade are still protected by X25519 alone, so rotate each environment key once afterwards and replace long-lived secrets at their source.
 
-Limits: ML-KEM and SLH-DSA come from `@noble/post-quantum`, which its author has reviewed but which has had no independent audit; because X25519 stays in the braid, a flaw there cannot make sharing weaker than it was in v2. JavaScript cannot promise constant-time execution. The composition itself has not been independently reviewed. TLS and sign-in are outside the braid: use a proxy with post-quantum TLS (the bundled Caddy supports it). Someone who leaves still knows the offline phrase, but not the rotated key it protects. A seal is about 27 KB, so one key rotation can cover roughly 250 people before it reaches the 8 MiB request limit.
+Limits: ML-KEM and X-Wing come from `@noble/post-quantum`, which its author has reviewed but which has had no independent audit; because X25519 stays in the braid, a flaw there cannot make sharing weaker than it was in v2. JavaScript cannot promise constant-time execution. The way the sender's key and the phrase are added has not been independently reviewed. Whoever can break X25519 while a team is using KeyVault could pose as a member, except where an offline phrase is required. TLS and sign-in are outside the braid: use a proxy with post-quantum TLS (the bundled Caddy supports it). Someone who leaves still knows the offline phrase, but not the rotated key it protects.
 
 ## Passkey unlock (WebAuthn PRF)
 

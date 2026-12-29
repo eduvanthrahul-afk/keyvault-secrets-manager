@@ -151,10 +151,10 @@ class ApiIntegrationTest {
         Project p = createProject(a);
         String env = p.envIds().get(0);
         byte[] curve = Codec.fromB64u(call(get("/api/auth/session"), a, null, 200).get("publicKey").asText());
-        byte[] braided = java.util.Arrays.copyOf(curve, 1632);
-        braided[1631] = 7;
+        byte[] braided = java.util.Arrays.copyOf(curve, 1248);
+        braided[1247] = 7;
         String next = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(braided);
-        String seal = "kv3s." + Codec.randomToken(20_400);
+        String seal = "kv3s." + Codec.randomToken(2_441);
         java.util.function.BiFunction<String, String, Map<String, Object>> body = (key, envId) -> Map.of("currentAuthKey", a.authKey(),
                 "publicKey", key, "protectedPrivateKey", env(), "grants", List.of(Map.of("environmentId", envId, "keyVersion", 1, "wrappedKey", seal)));
 
@@ -162,7 +162,7 @@ class ApiIntegrationTest {
         wrongPassword.put("currentAuthKey", key32());
         mvc.perform(api(put("/api/account/identity"), a, wrongPassword)).andExpect(status().is4xxClientError());
         // a different curve key would be a new identity, not an upgrade
-        call(put("/api/account/identity"), a, body.apply(Codec.randomToken(1632), env), 409);
+        call(put("/api/account/identity"), a, body.apply(Codec.randomToken(1248), env), 409);
         // someone else's environment: nothing at all may change
         call(put("/api/account/identity"), a, body.apply(next, createProject(other).envIds().get(0)), 409);
         assertThat(call(get("/api/auth/session"), a, null, 200).get("publicKey").asText()).hasSize(43);

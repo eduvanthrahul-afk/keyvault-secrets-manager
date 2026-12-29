@@ -93,6 +93,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [bundle, setBundle] = useState<SessionBundle | null>(null);
   const [account, setAccount] = useState<UnlockedAccount | null>(null);
   const envKeys = useRef(new Map<string, Uint8Array>());
+  // Grants replaced by an identity upgrade, old to new, for pages still holding the old ones. The old key itself is
+  // deliberately not trusted any further: it lacks the post-quantum strands.
+  const upgradedGrants = useRef(new Map<string, string>());
   const pendingLogin = useRef<{ kek: Uint8Array; authKey: string } | null>(null);
   const [epoch, setEpoch] = useState(0);
   const keyring = useMemo<Keyring>(() => {
@@ -164,6 +167,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const ring: Keyring = session.keyring ? decryptKeyring(unlocked.accountKey, session.keyring) : {};
       const mine = b64.encode(unlocked.identity.publicKey);
       const grants: { environmentId: string; keyVersion: number; wrappedKey: string }[] = [];
+      const replaced: [string, string][] = [];
       for (const { id: projectId } of await api.projects.list()) {
         for (const env of (await api.projects.get(projectId)).environments) {
           if (!env.wrappedKey) continue;
@@ -171,11 +175,14 @@ export function VaultProvider({ children }: { children: ReactNode }) {
           let key: Uint8Array;
           // Only keys from a trusted source are carried over. The rest still open and still ask to be confirmed.
           try { key = unwrapEnvKey(unlocked.identity, env.wrappedKey, ref, env.grantKeyVersion!, people(ring)); } catch { continue; }
-          grants.push({ environmentId: env.id, keyVersion: env.grantKeyVersion!, wrappedKey: wrapEnvKeyForMember(next.identity, key, next.publicKey, ref, env.grantKeyVersion!) });
+          const wrappedKey = wrapEnvKeyForMember(next.identity, key, next.publicKey, ref, env.grantKeyVersion!);
+          grants.push({ environmentId: env.id, keyVersion: env.grantKeyVersion!, wrappedKey });
+          replaced.push([env.wrappedKey, wrappedKey]);
           wipe(key);
         }
       }
       await api.account.upgradeIdentity({ currentAuthKey: authKey, publicKey: next.publicKey, protectedPrivateKey: next.protectedPrivateKey, grants });
+      for (const [old, now] of replaced) upgradedGrants.current.set(old, now);
       setBundle((b) => b && b.publicKey === mine ? { ...b, publicKey: next.publicKey, protectedPrivateKey: next.protectedPrivateKey } : b);
       setAccount((a) => (a === unlocked ? { ...a, identity: next.identity } : a));
     } catch { /* offline or a concurrent change: the old identity keeps working, and the next sign-in tries again */ }
@@ -306,9 +313,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const cacheKey = `${env.id}:${version}`;
       let key = envKeys.current.get(cacheKey);
       if (!key) {
+        const wrapped = upgradedGrants.current.get(env.wrappedKey) ?? env.wrappedKey;
         const phrase = keyring[phraseEntry(projectId)];
-        const strand = phrase && (requiresStrand(keyring, env.id, version) || needsOfflineStrand(env.wrappedKey)) ? offlineStrand(phrase, projectId) : undefined;
-        key = unwrapEnvKey(account.identity, env.wrappedKey, { projectId, environmentId: env.id }, version, people(keyring), strand);
+        const strand = phrase && (requiresStrand(keyring, env.id, version) || needsOfflineStrand(wrapped)) ? offlineStrand(phrase, projectId) : undefined;
+        key = unwrapEnvKey(account.identity, wrapped, { projectId, environmentId: env.id }, version, people(keyring), strand);
         envKeys.current.set(cacheKey, key);
         remember(userId, env.id, version, []);
       }
@@ -317,11 +325,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
     keyTrust(projectId, env) {
       try {
-        const sender = grantSender(env.wrappedKey!);
+        const wrapped = upgradedGrants.current.get(env.wrappedKey!) ?? env.wrappedKey!;
+        const sender = grantSender(wrapped);
         if (isOldKey(bundle!.user.id, env.id, env.grantKeyVersion!)) return 'old';
         if (!sender) return 'legacy';
         if (sender !== b64.encode(account!.identity.publicKey) && !people(keyring).includes(sender)) return 'unverified';
-        const sealedWithPhrase = needsOfflineStrand(env.wrappedKey!);
+        const sealedWithPhrase = needsOfflineStrand(wrapped);
         if (requiresStrand(keyring, env.id, env.grantKeyVersion!) && !sealedWithPhrase) return 'stripped';
         if (sealedWithPhrase && !keyring[phraseEntry(projectId)]) return 'phrase';
         this.envKey(projectId, env);
