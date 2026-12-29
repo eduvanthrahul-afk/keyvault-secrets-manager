@@ -1,18 +1,18 @@
 import {
   b64,
+  createOfflinePhrase,
   decryptSecret,
   encryptSecret,
   generateEnvironmentKey,
   newId,
   wipe,
-  wrapEnvKeyForMember,
 } from '@keyvault/crypto';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Identicon } from '../components/Identicon';
 import { KeyChanged, VerifyIdentity, fp } from '../components/KeyTrust';
-import { Button, Field, Icon, Modal, errorMessage, useToast } from '../components/ui';
+import { Button, CopyButton, Field, Icon, Modal, errorMessage, useToast } from '../components/ui';
 import { api, atLeast, ROLE_RANK, type EnvironmentView, type MemberView, type Role, type UserLookup } from '../lib/api';
 import { useVault } from '../lib/vault';
 import { useProject } from './Project';
@@ -45,7 +45,7 @@ export function Members() {
       if (vault.keyStatus(m) !== 'verified') await vault.verifyKeys([m]); // only reached after the user confirmed it below
       const key = vault.envKey(project.id, env);
       return api.projects.setGrant(project.id, env.id, m.userId,
-        wrapEnvKeyForMember(vault.account!.identity, key, m.publicKey, { projectId: project.id, environmentId: env.id }, env.keyVersion), env.keyVersion);
+        vault.sealEnvKey(key, m.publicKey, project.id, env.id, env.keyVersion), env.keyVersion);
     },
     onSuccess: (_, v) => { toast(v.on ? `Granted ${v.env.name} to ${v.m.displayName}` : `Revoked ${v.env.name}. Rotate its key to finish.`); setVerifying(null); refetch(); },
     onError: (e) => toast(errorMessage(e), 'error'),
@@ -162,7 +162,7 @@ function AddMember({ open, onClose }: { open: boolean; onClose: () => void }) {
         userId: found!.id, role,
         grants: grantable.filter((e) => envs.has(e.id)).map((env) => ({
           environmentId: env.id,
-          wrappedKey: wrapEnvKeyForMember(vault.account!.identity, vault.envKey(project.id, env), found!.publicKey, { projectId: project.id, environmentId: env.id }, env.keyVersion),
+          wrappedKey: vault.sealEnvKey(vault.envKey(project.id, env), found!.publicKey, project.id, env.id, env.keyVersion),
         })),
       });
     },
@@ -198,6 +198,9 @@ function AddMember({ open, onClose }: { open: boolean; onClose: () => void }) {
                 </button>
               ))}
             </div>
+            {grantable.some((e) => envs.has(e.id) && vault.requiresPhrase(e)) && (
+              <p className="small muted">They will also be asked for this project's offline phrase. Tell them in person or on a call: <code style={{ overflowWrap: 'anywhere' }}>{vault.offlinePhrase(project.id)}</code></p>
+            )}
           </div>
         </>
       )}
@@ -225,7 +228,9 @@ export function Environments() {
     mutationFn: async () => {
       const id = newId();
       const key = generateEnvironmentKey();
-      const wrappedKey = wrapEnvKeyForMember(vault.account!.identity, key, b64.encode(vault.account!.identity.publicKey), { projectId: project.id, environmentId: id }, 1);
+      const phrase = vault.offlinePhrase(project.id) ?? undefined; // a project that uses one uses it for every new environment
+      if (phrase) await vault.saveOfflinePhrase(project.id, phrase, { [id]: 1 });
+      const wrappedKey = vault.sealEnvKey(key, b64.encode(vault.account!.identity.publicKey), project.id, id, 1, phrase);
       wipe(key);
       const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'env';
       return api.projects.createEnvironment(project.id, { id, name: name.trim(), slug, grants: [{ userId: vault.bundle!.user.id, wrappedKey }] });
@@ -267,6 +272,7 @@ export function Environments() {
                 <td>
                   <div className="row" style={{ '--gap': '6px' } as React.CSSProperties}>
                     <span className="badge">v{e.keyVersion}</span>
+                    {vault.requiresPhrase(e) && <span className="badge accent" title="Opening this key also takes the project's offline phrase">Offline phrase</span>}
                     {e.rotationNeeded ? <span className="badge brass">Rotation recommended</span> : e.wrappedKey ? <span className="badge ok">You hold it</span> : <span className="badge">No access</span>}
                   </div>
                 </td>
@@ -307,6 +313,9 @@ export function Environments() {
   );
 }
 
+/** Accounts that have not signed in since v3 still have a bare 32-byte X25519 key. */
+const isClassicKey = (publicKey: string) => publicKey.length === 43;
+
 function RotateKey({ env, onClose }: { env: EnvironmentView; onClose: () => void }) {
   const { project, refetch } = useProject();
   const vault = useVault();
@@ -318,6 +327,13 @@ function RotateKey({ env, onClose }: { env: EnvironmentView; onClose: () => void
   const [keep, setKeep] = useState<Set<string>>(new Set(holders.filter((m) => !changed(m)).map((m) => m.userId)));
   const [confirmed, setConfirmed] = useState<Set<string>>(new Set());
   const kept = project.members.filter((m) => keep.has(m.userId));
+  const required = vault.requiresPhrase(env);
+  const [usePhrase, setUsePhrase] = useState(required || !!vault.offlinePhrase(project.id));
+  const [newPhrase] = useState(createOfflinePhrase);
+  const [stored, setStored] = useState(false);
+  const known = vault.offlinePhrase(project.id);
+  const phrase = usePhrase ? known ?? newPhrase : undefined;
+  const classic = usePhrase ? kept.filter((m) => m.userId !== me && isClassicKey(m.publicKey)) : [];
   const unverified = kept.filter((m) => m.userId !== me && vault.keyStatus(m) !== 'verified');
 
   const rotate = useMutation({
@@ -341,9 +357,11 @@ function RotateKey({ env, onClose }: { env: EnvironmentView; onClose: () => void
             }),
           };
         });
+        // Before the server switches keys: if anything fails now, nobody is locked out.
+        if (phrase) await vault.saveOfflinePhrase(project.id, phrase, { [env.id]: snap.keyVersion + 1 });
         const grants = kept.map((m) => ({
           userId: m.userId,
-          wrappedKey: wrapEnvKeyForMember(identity, newKey, m.userId === me ? b64.encode(identity.publicKey) : m.publicKey, ref, snap.keyVersion + 1),
+          wrappedKey: vault.sealEnvKey(newKey, m.userId === me ? b64.encode(identity.publicKey) : m.publicKey, project.id, env.id, snap.keyVersion + 1, phrase),
         }));
         return await api.secrets.rotate(env.id, { expectedKeyVersion: snap.keyVersion, grants, secrets });
       } finally {
@@ -363,7 +381,7 @@ function RotateKey({ env, onClose }: { env: EnvironmentView; onClose: () => void
   return (
     <Modal open onClose={onClose} wide title={`Rotate the ${env.name} key`}
       description="Your browser decrypts every secret and every past version, encrypts them under a fresh key, and seals that key to the people you keep below."
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="brass" busy={rotate.isPending} disabled={unverified.some((m) => !confirmed.has(m.userId))} onClick={() => rotate.mutate()}><Icon name="rotate" /> Rotate key</Button></>}>
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="brass" busy={rotate.isPending} disabled={unverified.some((m) => !confirmed.has(m.userId)) || classic.length > 0 || (usePhrase && !known && !stored)} onClick={() => rotate.mutate()}><Icon name="rotate" /> Rotate key</Button></>}>
       <div className="notice warn small">
         All {env.tokenCount} access tokens for {env.name} stop working, because they hold the old key. Issue new ones afterwards.
         Rotation protects future changes; if someone may have copied secret values, change those values at their source too.
@@ -379,6 +397,25 @@ function RotateKey({ env, onClose }: { env: EnvironmentView; onClose: () => void
             </label>
           ))}
         </div>
+      </div>
+      <div className="field">
+        <span className="label">Offline phrase</span>
+        <label className="check">
+          <input type="checkbox" checked={usePhrase} disabled={required} onChange={(e) => setUsePhrase(e.target.checked)} />
+          <span>Also require a phrase that never passes through the server</span>
+        </label>
+        <p className="xs faint" style={{ maxWidth: '64ch' }}>
+          The new key then can't be opened with public-key cryptography alone, so it stays safe even if all of it is broken one day.
+          Everyone you keep enters the phrase once, on their first visit. {required && 'This environment already requires it, and that can\'t be undone.'}
+        </p>
+        {phrase && (
+          <>
+            <div className="row wrap" style={{ gap: 10 }}><code data-testid="offline-phrase" style={{ overflowWrap: 'anywhere' }}>{phrase}</code><CopyButton value={phrase} label="Copy phrase" /></div>
+            <p className="xs faint">Tell people in person or on a call. Don't send it through KeyVault, and don't post it next to the project.</p>
+            {!known && <label className="check"><input type="checkbox" checked={stored} onChange={(e) => setStored(e.target.checked)} /><span>I've stored this phrase somewhere safe.</span></label>}
+          </>
+        )}
+        {classic.length > 0 && <div className="notice warn small">{classic.map((m) => m.displayName).join(', ')} must sign in with their password once before you can use a phrase with them. That upgrades their keys.</div>}
       </div>
       {unverified.length > 0 && (
         <div className="field">

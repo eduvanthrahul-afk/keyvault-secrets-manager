@@ -1,11 +1,11 @@
-import { b64, fingerprint, grantSender, unwrapUnverifiedEnvKey, wrapEnvKeyForMember, wipe } from '@keyvault/crypto';
+import { b64, fingerprint, grantSender, isUpgradeOf, offlineStrand, unwrapUnverifiedEnvKey, wipe } from '@keyvault/crypto';
 import { useMutation } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { api, type EnvironmentView, type ProjectDetail } from '../lib/api';
 import { forget } from '../lib/freshness';
 import { useVault } from '../lib/vault';
 import { Identicon } from './Identicon';
-import { Button, Icon, errorMessage, useToast } from './ui';
+import { Button, Field, Icon, errorMessage, useToast } from './ui';
 
 export const fp = (pk: string) => { try { return fingerprint(b64.decode(pk)); } catch { return 'invalid key'; } };
 
@@ -43,6 +43,9 @@ export function KeyTrustGate({ project, pending, refetch }: { project: ProjectDe
   const [checked, setChecked] = useState<Set<string>>(new Set());
   const toggle = (id: string, on: boolean) => setChecked((s) => { const n = new Set(s); if (on) n.add(id); else n.delete(id); return n; });
 
+  /** A grant made before its sender upgraded carries only the X25519 part of their key. */
+  const senderOf = (key: string) => project.members.find((m) => m.publicKey === key || isUpgradeOf(key, m.publicKey));
+
   // One card per problem, or per person for keys that only need their sender confirmed.
   const groups = new Map<string, EnvironmentView[]>();
   for (const env of pending) {
@@ -64,16 +67,17 @@ export function KeyTrustGate({ project, pending, refetch }: { project: ProjectDe
       const ref = { projectId: project.id, environmentId: env.id };
       const version = env.grantKeyVersion!;
       const key = unwrapUnverifiedEnvKey(identity, env.wrappedKey!, ref, version);
-      const mine = wrapEnvKeyForMember(identity, key, b64.encode(identity.publicKey), ref, version);
+      const mine = vault.sealEnvKey(key, b64.encode(identity.publicKey), project.id, env.id, version);
       wipe(key);
       await api.projects.resealOwnGrant(project.id, env.id, mine, version);
     }
   };
   const confirm = useMutation({
     mutationFn: async ({ sender, envs }: { sender: string | null; envs: EnvironmentView[] }) => {
-      const member = project.members.find((m) => m.publicKey === sender);
+      const member = sender ? senderOf(sender) : undefined;
       if (member) await vault.verifyKeys([member]);
-      else await reseal(envs);
+      // Sent by a stranger, or by a member before their identity was upgraded: keep our own copy instead.
+      if (member?.publicKey !== sender) await reseal(envs);
     },
     onSuccess: () => { toast('Key source confirmed'); refetch(); },
     onError: (e) => toast(errorMessage(e), 'error'),
@@ -95,6 +99,13 @@ export function KeyTrustGate({ project, pending, refetch }: { project: ProjectDe
             </Card>
           );
         }
+        if (id === 'phrase') return <PhraseCard key={id} projectId={project.id} envs={envs} names={names} />;
+        if (id === 'stripped') {
+          return (
+            <Card key={id} title={`The key for ${names} is missing its offline phrase`}
+              text="This environment required the project's offline phrase before, and this key was made without it. That is what a compromised server or admin account would send. Check with your project admins in person before you do anything else." />
+          );
+        }
         if (id === 'broken') {
           return (
             <Card key={id} title={`The key for ${names} can't be opened`}
@@ -111,14 +122,14 @@ export function KeyTrustGate({ project, pending, refetch }: { project: ProjectDe
             </Card>
           );
         }
-        const member = project.members.find((m) => m.publicKey === id);
+        const member = senderOf(id);
         return (
           <Card key={id} title={`Confirm who shared ${names} with you`}
             text="Anything you save here is encrypted with a key this person sent you. Checking it is really them stops a compromised server from slipping in a key of its own.">
             {member && vault.keyStatus(member) === 'changed' ? <KeyChanged name={member.displayName} /> : (
               <>
                 {!member && <div className="notice danger" role="alert"><Icon name="alert" /><span>The sender isn't a member of this project. It may be someone who has left, or a key planted by the server. Only continue if you can match this fingerprint to a person you know.</span></div>}
-                <VerifyIdentity name={member?.displayName ?? 'the sender'} detail={member?.email} publicKey={id} checked={checked.has(id)} onChange={(v) => toggle(id, v)} />
+                <VerifyIdentity name={member?.displayName ?? 'the sender'} detail={member?.email} publicKey={member?.publicKey ?? id} checked={checked.has(id)} onChange={(v) => toggle(id, v)} />
                 {button}
               </>
             )}
@@ -126,6 +137,35 @@ export function KeyTrustGate({ project, pending, refetch }: { project: ProjectDe
         );
       })}
     </div>
+  );
+}
+
+/** Asked once per project. The phrase is tried locally and only its encrypted copy is stored. */
+function PhraseCard({ projectId, envs, names }: { projectId: string; envs: EnvironmentView[]; names: string }) {
+  const vault = useVault();
+  const toast = useToast();
+  const [phrase, setPhrase] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const save = useMutation({
+    mutationFn: async () => {
+      const text = phrase.trim().toUpperCase();
+      const strand = offlineStrand(text, projectId);
+      try {
+        for (const e of envs) wipe(unwrapUnverifiedEnvKey(vault.account!.identity, e.wrappedKey!, { projectId, environmentId: e.id }, e.grantKeyVersion!, strand));
+      } catch { throw new Error('That phrase is for a different project, or it has been replaced'); } finally { wipe(strand); }
+      await vault.saveOfflinePhrase(projectId, text, Object.fromEntries(envs.map((e) => [e.id, e.grantKeyVersion!])));
+    },
+    onSuccess: () => toast('Offline phrase accepted'),
+    onError: (e) => setError(errorMessage(e)),
+  });
+  return (
+    <Card title={`Enter the offline phrase to open ${names}`}
+      text="This project adds a phrase that never passes through the server. Ask the person who added you to tell you in person or on a call. You only need it once.">
+      <form className="stack" style={{ '--gap': '12px', width: '100%', maxWidth: 460 } as React.CSSProperties} onSubmit={(e) => { e.preventDefault(); setError(null); save.mutate(); }}>
+        <Field label="Offline phrase" value={phrase} onChange={(e) => setPhrase(e.target.value)} placeholder="KVO-" autoComplete="off" spellCheck={false} error={error} />
+        <div><Button variant="primary" type="submit" busy={save.isPending} disabled={!phrase.trim()}>Open {names}</Button></div>
+      </form>
+    </Card>
   );
 }
 
