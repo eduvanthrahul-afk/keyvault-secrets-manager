@@ -10,11 +10,9 @@ import java.util.UUID;
 public final class GuardianDtos {
     private GuardianDtos() {}
 
-    // Sizes leave room for post-quantum keys and seals; the server never looks inside either.
-    static final int MAX_PUBLIC_KEY = 11_000; // 8 KB as base64url
-    static final int MAX_SEALED = 44_000;     // 32 KB as base64url
-    /** Any sealed-box version from @keyvault/crypto. */
-    static final String SEALED = "^kv[0-9]{1,2}s\\.[A-Za-z0-9_-]+$";
+    /** Braided seals only: a recorded share is worth attacking years from now. */
+    static final String SEALED = "^kv3s\\.[A-Za-z0-9_-]+$";
+    static final int MAX_SEALED = 44_000; // 32 KB as base64url; a reply also carries the owner's public key
 
     public record ShareInput(@NotNull UUID guardianId, @Min(1) @Max(8) int index,
                              @NotBlank @Pattern(regexp = SEALED) @Size(max = MAX_SEALED) String sealedShare) {}
@@ -30,7 +28,7 @@ public final class GuardianDtos {
     /** The key is sent as an opaque string; the request id is chosen by the client so the spoken code can cover it. */
     public record StartRequest(
             @NotNull UUID id, @NotBlank @Email @Size(max = 320) String email,
-            @NotBlank @Pattern(regexp = Validation.B64U) @Size(min = 43, max = MAX_PUBLIC_KEY) String publicKey) {}
+            @NotBlank @Pattern(regexp = Validation.BRAIDED_PUBLIC_KEY) String publicKey) {}
 
     public record StartResponse(String secret, Instant expiresAt) {}
 

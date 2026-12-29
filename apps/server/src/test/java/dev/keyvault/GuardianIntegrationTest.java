@@ -43,7 +43,8 @@ class GuardianIntegrationTest {
 
     static String key32() { return Codec.randomToken(32); }
     static String envelope() { return "kv1." + Codec.randomToken(48); }
-    static String sealed() { return "kv2s." + Codec.randomToken(400); }
+    static String sealed() { return "kv3s." + Codec.randomToken(400); }
+    static String publicKey() { return Codec.randomToken(1632); }
     static String uuid() { return UUID.randomUUID().toString(); }
 
     record Account(String email, String authKey, String verifier, Cookie cookie, String id) {}
@@ -69,7 +70,7 @@ class GuardianIntegrationTest {
         String authKey = key32();
         String verifier = key32();
         Map<String, Object> body = new HashMap<>(password(authKey));
-        body.putAll(Map.of("email", email, "displayName", name, "publicKey", key32(), "protectedPrivateKey", envelope()));
+        body.putAll(Map.of("email", email, "displayName", name, "publicKey", publicKey(), "protectedPrivateKey", envelope()));
         body.putAll(recovery(verifier));
         MvcResult r = send(post("/api/auth/register"), null, "127.0.0.1", body, 200);
         return new Account(email, authKey, verifier, r.getResponse().getCookie("__Host-kv_session"), parse(r).at("/session/user/id").asText());
@@ -105,7 +106,7 @@ class GuardianIntegrationTest {
 
     Request ask(String email, String ip) throws Exception {
         String id = uuid();
-        JsonNode r = parse(send(post(PUBLIC), null, ip, Map.of("id", id, "email", email, "publicKey", key32()), 200));
+        JsonNode r = parse(send(post(PUBLIC), null, ip, Map.of("id", id, "email", email, "publicKey", publicKey()), 200));
         return new Request(id, r.get("secret").asText());
     }
 
@@ -356,7 +357,7 @@ class GuardianIntegrationTest {
     }
 
     @Test
-    void largeKeysAndSealsAreAccepted() throws Exception {
+    void onlyBraidedSealsAndKeysAreAccepted() throws Exception {
         Account ada = register("ada"), bob = register("bob"), carol = register("carol");
         team(ada, bob, carol);
         Map<String, Object> body = setUpBody(ada, key32(), 2, bob, carol);
@@ -364,9 +365,11 @@ class GuardianIntegrationTest {
         body.put("shares", List.of(Map.of("guardianId", bob.id(), "index", 1, "sealedShare", big), Map.of("guardianId", carol.id(), "index", 2, "sealedShare", big)));
         call(post(MINE), ada, body, 200);
         String id = uuid();
-        call(post(PUBLIC), null, Map.of("id", id, "email", ada.email(), "publicKey", Codec.randomToken(8 * 1024)), 200);
+        call(post(PUBLIC), null, Map.of("id", id, "email", ada.email(), "publicKey", publicKey()), 200);
         assertThat(call(get(HELD), bob, null, 200).at("/0/sealedShare").asText()).isEqualTo(big);
-        call(post(PUBLIC), null, Map.of("id", uuid(), "email", ada.email(), "publicKey", Codec.randomToken(9 * 1024)), 400);
-        call(post(PUBLIC), null, Map.of("id", id, "email", ada.email(), "publicKey", key32()), 409); // ids cannot be reused
+        call(post(PUBLIC), null, Map.of("id", uuid(), "email", ada.email(), "publicKey", key32()), 400);
+        body.put("shares", List.of(Map.of("guardianId", bob.id(), "index", 1, "sealedShare", big), Map.of("guardianId", carol.id(), "index", 2, "sealedShare", "kv2s." + Codec.randomToken(400))));
+        call(post(MINE), ada, body, 400);
+        call(post(PUBLIC), null, Map.of("id", id, "email", ada.email(), "publicKey", publicKey()), 409); // ids cannot be reused
     }
 }

@@ -48,6 +48,7 @@
 .pick input[type='checkbox'] { width: 16px; height: 16px; flex: none; accent-color: var(--primary-bg); }
 .pick .who { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--fs-sm); }
 .pick > .notice { margin: 0 14px 12px; }
+.pick-note { padding: 0 14px 12px 42px; }
 .pick-verify { padding: 4px 14px 14px 42px; }
 @media (max-width: 640px) { .pick-verify { padding-left: 14px; } }
 

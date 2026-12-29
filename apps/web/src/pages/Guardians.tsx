@@ -1,4 +1,4 @@
-import { answerHelpRequest, createGuardianSet, GUARDIAN_CODE_DIGITS, MAX_GUARDIANS, parseGuardianCode, rotateRecoveryKey } from '@keyvault/crypto';
+import { answerHelpRequest, canBeGuardian, createGuardianSet, GUARDIAN_CODE_DIGITS, MAX_GUARDIANS, parseGuardianCode, rotateRecoveryKey } from '@keyvault/crypto';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -167,7 +167,7 @@ function SetUpDialog({ open, previous, onClose }: { open: boolean; previous: Gua
   useEffect(() => { if (open) setPicked(new Set(previous?.guardians.flatMap((g) => (g.userId && g.state !== 'LEFT' ? [g.userId] : [])))); }, [open]);
   const flip = (set: Set<string>, id: string, on: boolean) => { const n = new Set(set); if (on) n.add(id); else n.delete(id); return n; };
 
-  const people = (candidates.data ?? []).filter((c) => picked.has(c.userId));
+  const people = (candidates.data ?? []).filter((c) => picked.has(c.userId) && canBeGuardian(c.publicKey) && vault.keyStatus(c) !== 'changed');
   const total = people.length;
   const need = Math.min(chosenNeed ?? Math.floor(total / 2) + 1, total);
   const unchecked = people.filter((p) => vault.keyStatus(p) !== 'verified' && !checked.has(p.userId));
@@ -212,7 +212,7 @@ function SetUpDialog({ open, previous, onClose }: { open: boolean; previous: Gua
         <>
           <div className="panel pick-list" role="group" aria-label="People in your projects">
             {candidates.data!.map((c) => (
-              <PickRow key={c.userId} person={c} picked={picked.has(c.userId)} full={picked.size >= MAX_GUARDIANS} checked={checked.has(c.userId)}
+              <PickRow key={c.userId} person={c} picked={picked.has(c.userId)} full={total >= MAX_GUARDIANS} checked={checked.has(c.userId)}
                 onPick={(on) => setPicked((s) => flip(s, c.userId, on))} onCheck={(on) => setChecked((s) => flip(s, c.userId, on))} />
             ))}
           </div>
@@ -252,16 +252,19 @@ function PickRow({ person, picked, full, checked, onPick, onCheck }: {
   person: GuardianCandidate; picked: boolean; full: boolean; checked: boolean; onPick: (on: boolean) => void; onCheck: (on: boolean) => void;
 }) {
   const status = useVault().keyStatus(person);
+  const outdated = !canBeGuardian(person.publicKey);
+  const blocked = outdated || status === 'changed';
   return (
-    <div className="pick" data-on={picked || undefined}>
+    <div className="pick" data-on={(picked && !blocked) || undefined}>
       <label>
-        <input type="checkbox" checked={picked} disabled={status === 'changed' || (full && !picked)} onChange={(e) => onPick(e.target.checked)} />
+        <input type="checkbox" checked={picked && !blocked} disabled={blocked || (full && !picked)} onChange={(e) => onPick(e.target.checked)} />
         <Identicon publicKey={person.publicKey} size={32} />
         <span className="who"><b>{person.displayName}</b><span className="xs faint clip">{person.email}</span></span>
         {status === 'verified' && <span className="badge ok"><Icon name="check" size={12} /> Verified</span>}
       </label>
-      {status === 'changed' && <KeyChanged name={person.displayName} />}
-      {picked && status === 'unverified' && <div className="pick-verify"><VerifyIdentity name={person.displayName} publicKey={person.publicKey} checked={checked} onChange={onCheck} /></div>}
+      {outdated ? <p className="pick-note small muted">{person.displayName} has to sign in once before you can choose them. That upgrades their key.</p>
+        : status === 'changed' && <KeyChanged name={person.displayName} />}
+      {picked && !blocked && status === 'unverified' && <div className="pick-verify"><VerifyIdentity name={person.displayName} publicKey={person.publicKey} checked={checked} onChange={onCheck} /></div>}
     </div>
   );
 }
