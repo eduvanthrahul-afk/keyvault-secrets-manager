@@ -136,8 +136,8 @@ async function seed() {
 
 // ------------------------------------------------------------------ camera
 
-async function open(theme: 'light' | 'dark', email: string): Promise<Page> {
-  const page = await (await browser.newContext({ baseURL: BASE, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: theme, reducedMotion: 'reduce' })).newPage();
+async function open(email: string): Promise<Page> {
+  const page = await (await browser.newContext({ baseURL: BASE, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' })).newPage();
   await page.goto('/login');
   await page.getByLabel('Email').fill(email);
   await page.getByLabel('Master password').fill(PASSWORD);
@@ -157,11 +157,11 @@ console.log(`Seeding ${BASE}`);
 const { mara, projectId, jonah } = await seed();
 const browser = await chromium.launch({ channel: process.env.PW_CHANNEL });
 try {
-  const visitor = await (await browser.newContext({ baseURL: BASE, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' })).newPage();
+  const visitor = await (await browser.newContext({ baseURL: BASE, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' })).newPage();
   await visitor.goto('/');
   await shoot(visitor, 'landing');
 
-  const page = await open('light', mara.email);
+  const page = await open(mara.email);
   await page.getByRole('link', { name: 'payments-api' }).first().click();
   const section = (name: string) => page.getByRole('navigation', { name: 'Project sections' }).getByRole('link', { name }).click();
   await page.getByRole('button', { name: 'Dismiss' }).click();
@@ -181,12 +181,11 @@ try {
   await page.getByText('WEBHOOK_RETRY_LIMIT').first().waitFor();
   await shoot(page, 'offboarding');
 
-  const dark = await open('dark', mara.email);
-  await dark.getByRole('link', { name: 'payments-api' }).first().click();
-  await dark.getByText('DATABASE_URL').first().waitFor();
-  await dark.keyboard.press('Control+k');
-  await dark.getByLabel('Search', { exact: true }).fill('payments');
-  await shoot(dark, 'command-palette');
+  await section('Secrets');
+  await page.getByText('DATABASE_URL').first().waitFor();
+  await page.keyboard.press('Control+k');
+  await page.getByLabel('Search', { exact: true }).fill('payments');
+  await shoot(page, 'command-palette');
 } finally {
   await browser.close();
 }
