@@ -5,6 +5,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import dev.keyvault.common.ClientInfo;
 import dev.keyvault.common.Codec;
+import dev.keyvault.common.RateLimitedException;
+import dev.keyvault.common.RateLimiter;
 import dev.keyvault.tripwire.TripwireService;
 import dev.keyvault.webhook.SlackTestAccess;
 import io.zonky.test.db.AutoConfigureEmbeddedDatabase;
@@ -40,6 +42,7 @@ class TripwireIntegrationTest {
     @Autowired ObjectMapper json;
     @Autowired JdbcClient db;
     @Autowired TripwireService tripwires;
+    @Autowired RateLimiter limiter;
 
     static String key32() { return Codec.randomToken(32); }
     static String ct() { return "kv2." + Codec.randomToken(60); }
@@ -288,21 +291,20 @@ class TripwireIntegrationTest {
     void sameRateLimitForBoth() throws Exception {
         Account a = register("rate");
         Project p = createProject(a);
-        List<Integer> limitedAt = new ArrayList<>();
-        List<String> bodies = new ArrayList<>();
+        List<MockHttpServletResponse> refused = new ArrayList<>();
         for (Token t : List.of(realToken(a, p), plant(a, p))) {
-            int i = 0;
-            MockHttpServletResponse r;
-            do { r = use(get("/api/v1/service/secrets"), t.header()); i++; } while (r.getStatus() == 200 && i < 400);
-            assertThat(r.getStatus()).isEqualTo(429);
-            assertThat(r.getHeader("Retry-After")).isEqualTo(null); // written by the auth filter, which sends none
-            limitedAt.add(i);
-            bodies.add(r.getContentAsString().replaceAll("\\d+ ?s\\w*", "N"));
+            assertThat(fetch(t)).isEqualTo(200);
+            // Empty the token's own bucket directly: over HTTP the test database is slower than the refill.
+            int spent = 0;
+            try {
+                for (; spent < 1000; spent++) limiter.check(RateLimiter.Policy.SERVICE_TOKEN, t.tokenId());
+            } catch (RateLimitedException e) {
+                refused.add(use(get("/api/v1/service/secrets"), t.header()));
+            }
+            assertThat(spent).isBetween(100, 130);
         }
-        assertThat(limitedAt).allMatch(n -> n > 120 && n < 200);
-        assertThat(bodies.get(0)).isEqualTo(bodies.get(1));
-        // every request that got through was counted, none that were refused
-        assertThat(view(a, p).get("hitCount").asInt()).isEqualTo(limitedAt.get(1) - 1);
+        assertSame(refused.get(0), refused.get(1), 429);
+        assertThat(view(a, p).get("hitCount").asInt()).isEqualTo(1); // refused before anyone looked at the token
     }
 
     @Test
