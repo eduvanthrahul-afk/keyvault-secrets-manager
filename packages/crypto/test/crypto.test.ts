@@ -130,7 +130,7 @@ describe('account lifecycle', () => {
     const recovered = await recoverAccount(parsed.kek, reg.request, 'recovered passphrase 1');
     expect(recovered.unlocked.accountKey).toEqual(reg.unlocked.accountKey);
     expect(recovered.recoveryKey).not.toBe(reg.recoveryKey);
-  });
+  }, 30_000); // recovery runs the full-strength KDF, which takes seconds on a busy machine
 
   it('detects a typo in the recovery key', async () => {
     const reg = await createAccount('a@b.co', PASSWORD, FAST_KDF);

@@ -1,11 +1,12 @@
 import { x25519 } from '@noble/curves/ed25519.js';
-import { ml_kem1024 } from '@noble/post-quantum/ml-kem.js';
-import { slh_dsa_sha2_128f } from '@noble/post-quantum/slh-dsa.js';
+import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js';
+import { ml_kem768 } from '@noble/post-quantum/ml-kem.js';
+import { sha3_256, shake256 } from '@noble/hashes/sha3.js';
 import { describe, expect, it } from 'vitest';
 import {
-  b64, BRAID_PRIVATE_BYTES, BRAID_PUBLIC_BYTES, braidOpen, braidPublicKey, braidSeal, braidSender, context, createOfflinePhrase,
+  b64, BRAID_PRIVATE_BYTES, BRAID_PUBLIC_BYTES, braidOpen, braidPublicKey, braidSeal, braidSender, concat, context, createOfflinePhrase,
   generateBraidPrivateKey, generateKey, generateKeyPair, isUpgradeOf, needsOfflineStrand, newId, offlineStrand, openSealedFrom, sealFrom,
-  unlockFromAccountKey, unwrapEnvKey, upgradeIdentity, wrapEnvKeyForMember,
+  unlockFromAccountKey, unwrapEnvKey, upgradeIdentity, utf8, wrapEnvKeyForMember,
 } from '../src';
 
 const AAD = context('test', 'braid');
@@ -19,14 +20,6 @@ const mutate = (sealed: string, at: number) => {
   raw[at < 0 ? raw.length + at : at]! ^= 1;
   return sealed.slice(0, PREFIX) + b64.encode(raw);
 };
-/** An identity that has `who`'s public key but an attacker's private parts, except the strands in `broken`. */
-const forge = (who: typeof alice, broken: 'x25519' | 'signature') => {
-  const privateKey = eve.privateKey.slice();
-  if (broken === 'x25519') privateKey.set(who.privateKey.subarray(0, 32), 0);
-  else privateKey.set(who.privateKey.subarray(96), 96);
-  return { privateKey, publicKey: who.publicKey };
-};
-
 describe('braided seals', () => {
   const sealed = braidSeal(alice, bob.publicKey, secret, AAD);
 
@@ -35,45 +28,56 @@ describe('braided seals', () => {
     expect(alice.publicKey.length).toBe(BRAID_PUBLIC_BYTES);
     expect(braidOpen(bob, sealed, AAD)).toEqual(secret);
     expect(braidSender(sealed)).toEqual(alice.publicKey);
-    expect(sealed.length).toBeLessThan(32_000);
+    expect(sealed.length).toBeLessThan(3_500);
   });
 
   it('refuses the wrong recipient, the wrong context and a flipped bit anywhere', () => {
     expect(() => braidOpen(eve, sealed, AAD)).toThrow(/not addressed to you/);
     expect(() => braidOpen(bob, sealed, context('test', 'other'))).toThrow(/tampered/);
-    const kemAt = 1 + BRAID_PUBLIC_BYTES + 32;
-    // sender curve / kem / signature key, ephemeral key, kem ciphertext, nonce, signature, tag
-    for (const at of [1, 40, BRAID_PUBLIC_BYTES, kemAt - 1, kemAt, kemAt + 1568, kemAt + 1600, -1]) {
+    const kemAt = 1 + BRAID_PUBLIC_BYTES;
+    // sender identity / kem key, ml-kem and x25519 ciphertext, nonce, encrypted key, tag
+    for (const at of [1, 40, BRAID_PUBLIC_BYTES, kemAt, kemAt + 1088, kemAt + 1119, kemAt + 1120, kemAt + 1144, -1]) {
       expect(() => braidOpen(bob, mutate(sealed, at), AAD), `byte ${at}`).toThrow();
     }
   });
 
-  it('breaking X25519 alone does not open a recorded seal', () => {
-    // A quantum attacker recovers every X25519 private key from the public ones.
-    const attacker = { privateKey: eve.privateKey.slice(), publicKey: bob.publicKey };
-    attacker.privateKey.set(bob.privateKey.subarray(0, 32), 0);
+  // X-Wing expands its seed into an ML-KEM seed (64 bytes) and an X25519 key (32 bytes). These two tests hand
+  // an attacker one of the halves and redo the opening by hand, up to the shared secret that is still missing.
+  const seed = shake256(bob.privateKey.subarray(32), { dkLen: 96 });
+  const ct = b64.decode(sealed.slice(PREFIX)).slice(1 + BRAID_PUBLIC_BYTES, 1 + BRAID_PUBLIC_BYTES + 1120);
+
+  it('takes both the ML-KEM and the X25519 key to recover the X-Wing secret', () => {
+    const kemPub = bob.publicKey.slice(32);
+    const kem = ml_kem768.keygen(seed.slice(0, 64));
+    expect(kemPub.slice(0, 1184)).toEqual(kem.publicKey);
+    expect(kemPub.slice(1184)).toEqual(x25519.getPublicKey(seed.slice(64)));
+    const label = utf8('\\.//^\\');
+    const combine = (pq: Uint8Array, curve: Uint8Array) => sha3_256(concat(pq, curve, ct.slice(1088), kemPub.slice(1184), label));
+    const pq = ml_kem768.decapsulate(ct.slice(0, 1088), kem.secretKey);
+    const curve = x25519.getSharedSecret(seed.slice(64), ct.slice(1088));
+    const real = ml_kem768_x25519.decapsulate(ct, bob.privateKey.slice(32));
+    expect(combine(pq, curve)).toEqual(real);
+    expect(combine(ml_kem768.decapsulate(ct.slice(0, 1088), ml_kem768.keygen().secretKey), curve)).not.toEqual(real); // X25519 broken
+    expect(combine(pq, x25519.getSharedSecret(eve.privateKey.slice(0, 32), ct.slice(1088)))).not.toEqual(real); // ML-KEM broken
+  });
+
+  it('the X25519 identity key alone does not open a recorded seal', () => {
+    const attacker = { privateKey: concat(bob.privateKey.slice(0, 32), eve.privateKey.slice(32)), publicKey: bob.publicKey };
     expect(() => braidOpen(attacker, sealed, AAD)).toThrow();
   });
 
-  it('breaking ML-KEM alone does not open a recorded seal', () => {
-    const attacker = { privateKey: eve.privateKey.slice(), publicKey: bob.publicKey };
-    attacker.privateKey.set(bob.privateKey.subarray(32, 96), 32);
-    expect(() => braidOpen(attacker, sealed, AAD)).toThrow();
+  it('nobody can seal in the name of someone else without their identity key', () => {
+    const forged = braidSeal({ privateKey: eve.privateKey, publicKey: alice.publicKey }, bob.publicKey, secret, AAD);
+    expect(() => braidOpen(bob, forged, AAD)).toThrow(/forged/);
+    // Not even with their X-Wing key: that one only opens things.
+    const half = concat(eve.privateKey.slice(0, 32), alice.privateKey.slice(32));
+    expect(() => braidOpen(bob, braidSeal({ privateKey: half, publicKey: alice.publicKey }, bob.publicKey, secret, AAD), AAD)).toThrow(/forged/);
   });
 
-  it('impersonating a sender takes both the X25519 key and the hash-based signature key', () => {
-    for (const broken of ['x25519', 'signature'] as const) {
-      expect(() => braidOpen(bob, braidSeal(forge(alice, broken), bob.publicKey, secret, AAD), AAD), broken).toThrow(/forged/);
-    }
-  });
-
-  it('strands come from independent randomness and match the standard algorithms', () => {
-    const p = alice.privateKey;
-    expect(alice.publicKey.subarray(0, 32)).toEqual(x25519.getPublicKey(p.subarray(0, 32)));
-    expect(alice.publicKey.subarray(32, 1600)).toEqual(ml_kem1024.keygen(p.slice(32, 96)).publicKey);
-    expect(alice.publicKey.subarray(1600)).toEqual(slh_dsa_sha2_128f.keygen(p.slice(96)).publicKey);
-    const a = generateBraidPrivateKey(p.slice(0, 32));
-    expect(a.subarray(32)).not.toEqual(p.subarray(32));
+  it('the two private keys come from independent randomness', () => {
+    const a = generateBraidPrivateKey(alice.privateKey.slice(0, 32));
+    expect(a.subarray(0, 32)).toEqual(alice.privateKey.subarray(0, 32));
+    expect(a.subarray(32)).not.toEqual(alice.privateKey.subarray(32));
   });
 });
 
