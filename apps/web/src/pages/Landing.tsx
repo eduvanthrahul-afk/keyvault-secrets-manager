@@ -16,7 +16,7 @@ const ROSETTE = [weave(400, 352, 40, 28, 8, 0.2, 840), weave(400, 262, 52, 18, 1
 const PRIMITIVES = [
   ['Master password', 'Argon2id', '64 MiB, 3 passes, in your browser. The client refuses weaker settings from the server.'],
   ['Secrets', 'XChaCha20-Poly1305', 'Bound to the project, environment, secret, field and version they were written for.'],
-  ['Sharing', 'X25519', 'Each environment key is sealed to each member. You confirm who sent it before it is used.'],
+  ['Sharing', 'X25519 and ML-KEM-1024', 'Reading a recorded share means breaking both. A sender signs with SLH-DSA, and you confirm who they are.'],
   ['Unique names', 'HMAC-SHA256', 'The server can refuse a duplicate name without knowing the name.'],
   ['Audit log', 'SHA-256 chain', 'Editing or removing an entry breaks every entry after it.'],
   ['Passkeys', 'WebAuthn PRF', 'The unlock key is derived inside your device.'],
@@ -119,7 +119,7 @@ export function Landing() {
               <h3>Someone finds a token</h3>
               <div>
                 <p><b>Tripwires</b> are decoy access tokens. Leave one in an old CI config or a wiki page. Whoever uses it gets
-                  believable fake secrets, and you get an alert.</p>
+                  believable fake secrets, and the project shows an alarm. A webhook can carry it to your chat.</p>
               </div>
               <pre className="terminal" aria-label="Example"><span className="p"># in a forgotten .env.backup</span>{'\n'}KEYVAULT_TOKEN=kvs_…</pre>
             </article>
