@@ -58,14 +58,15 @@ public class GuardianSets {
         return n;
     }
 
-    /** Call before deleting a user. Their shares become useless, and each owner is told how many are left. */
+    /** Call before deleting a user. Replies meant for them are erased; shares they hold become useless, and each owner is told how many are left. */
     @Transactional(propagation = Propagation.MANDATORY)
-    public void accountDeleted(UUID guardianId, String email) {
+    public void accountDeleted(UUID userId, String email) {
+        db.sql("SELECT id FROM guardian_sets WHERE owner_id = ?").param(userId).query(UUID.class).optional().ifPresent(this::closeRequests);
         List<UUID> sets = db.sql("""
                 SELECT s.id FROM guardian_sets s JOIN guardian_shares g ON g.set_id = s.id
                 WHERE g.guardian_id = ? AND g.sealed_share IS NOT NULL ORDER BY s.owner_id
-                """).param(guardianId).query(UUID.class).list();
-        for (UUID setId : sets) lost(setId, guardianId, email, "account deleted");
+                """).param(userId).query(UUID.class).list();
+        for (UUID setId : sets) lost(setId, userId, email, "account deleted");
     }
 
     void lost(UUID setId, UUID guardianId, String email, String reason) {
