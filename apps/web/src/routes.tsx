@@ -26,6 +26,7 @@ const Secrets = page(() => import('./pages/Secrets'), 'Secrets');
 const SendCreate = page(() => import('./pages/Send'), 'SendCreate');
 const SendOpen = page(() => import('./pages/Send'), 'SendOpen');
 const Tokens = page(() => import('./pages/ProjectExtras'), 'Tokens');
+const Tripwires = page(() => import('./pages/Tripwires'), 'Tripwires');
 const Webhooks = page(() => import('./pages/Webhooks'), 'Webhooks');
 
 installWorkerKdf();
@@ -69,6 +70,7 @@ export default function AppRoutes() {
                   <Route path="members" element={<Members />} />
                   <Route path="environments" element={<Environments />} />
                   <Route path="tokens" element={<Tokens />} />
+                  <Route path="tripwires" element={<Tripwires />} />
                   <Route path="activity" element={<Activity />} />
                   <Route path="settings" element={<ProjectSettings />} />
                 </Route>
