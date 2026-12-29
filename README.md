@@ -12,9 +12,7 @@ Your server stores ciphertext. Nothing else.
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 
-[![KeyVault launch video](docs/media/launch-poster.jpg)](docs/media/keyvault-launch.mp4)
-
-▶ [Watch the 20-second launch video](docs/media/keyvault-launch.mp4) · [vertical cut](docs/media/keyvault-launch-vertical.mp4)
+![KeyVault landing page: a secret encrypted in the browser, and what the server stores](docs/media/landing.png)
 
 </div>
 
@@ -23,6 +21,14 @@ Your server stores ciphertext. Nothing else.
 KeyVault stores your team's API keys and environment variables **encrypted in the browser and the CLI** before they leave your machine. Share them per environment, require reviews for production, inject them into CI without a `.env` file, and keep a tamper-evident record of every read, all without trusting the server or the database.
 
 > A full dump of KeyVault's database yields ciphertext, wrapped keys and one-way verifiers. Nothing in it decrypts a secret.
+
+## What sets it apart
+
+- **A server that can't rewind.** `kv lock` records keyed digests of your secrets in `keyvault.lock`. Commit it, and `kv run --locked` refuses to start if the server serves an older secret or leaves one out.
+- **Tripwires.** Leave a decoy access token in an old backup or a wiki page. Whoever tries it gets believable fake secrets, and you get an alert that says where it was planted.
+- **A leak scanner that knows your secrets.** `kv scan --history` searches for the real values, also inside base64, hex, URL and JSON encoding. `kv hook install` checks every commit.
+- **Sharing that is ready for quantum computers.** Environment keys are sealed with X25519 *and* ML-KEM-768, combined by the published [X-Wing](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-10) recipe. For your most sensitive environments, add a phrase that people pass on in person and the server never sees.
+- **An access map.** See who can open what, and what changes when someone leaves.
 
 ## Screenshots
 
@@ -36,7 +42,7 @@ KeyVault stores your team's API keys and environment variables **encrypted in th
 
 **Security**
 - **End-to-end encryption.** Names, values and notes are encrypted client-side with XChaCha20-Poly1305. Each value is bound to its project, environment, secret, field and version, so a malicious server can't move a production value into development, or pass off an old value as the current version, without decryption failing.
-- **Cryptographic access control.** Every environment has its own key, sealed to each member's X25519 public key and authenticated by whoever shared it, so the server can't plant a key of its own. Roles decide what the server allows; keys decide what you can decrypt.
+- **Cryptographic access control.** Every environment has its own key, sealed to each member's public key and authenticated by whoever shared it, so the server can't plant a key of its own. Roles decide what the server allows; keys decide what you can decrypt.
 - **Zero-knowledge key rotation.** When someone leaves, an admin's browser re-encrypts every secret *and its whole history* under a fresh key, and the server swaps it in atomically.
 - **Passkey unlock (WebAuthn PRF).** Unlock with Touch ID or Windows Hello. The key is derived inside your device.
 - **Account security.** TOTP 2FA with replay protection and recovery codes, an Emergency Kit recovery key, revocable server-side sessions, and an auto-locking in-memory vault.
@@ -51,10 +57,11 @@ KeyVault stores your team's API keys and environment variables **encrypted in th
 
 **Developer experience**
 - **`kv` CLI.** `kv run -- npm start` decrypts in memory and injects secrets into the process without writing anything to disk; `kv doctor` fails CI on critical findings.
+- **Masked output.** `kv run --redact -- npm test` keeps secret values out of CI logs.
 - **CI/CD access tokens.** Read-only, environment-scoped and expiring. The server stores only a hash and a wrapped key it can't open.
 - **Signed webhooks.** Redeploy when secrets change, with HMAC signatures, retries with backoff and SSRF protection.
 - **Slack notifications.** Paste a Slack incoming-webhook URL and the channel gets a readable message for every change, rotation and review request. Like every webhook, it carries metadata only, never a secret's name or value.
-- **Fast UI.** Click-to-edit values, multi-select with shift-click, undo for deletes, paste a `.env` anywhere to import, keyboard shortcuts (`/` `n` `i` `r` `?`), light and dark themes.
+- **Fast UI.** Click-to-edit values, multi-select with shift-click, undo for deletes, paste a `.env` anywhere to import, keyboard shortcuts (`/` `n` `i` `r` `?`), dark and light themes.
 - **One-time share links.** Burn-after-reading, with the key kept in the URL fragment (never sent to the server).
 
 ## How it works
@@ -64,7 +71,7 @@ flowchart LR
   P[Master password] -->|Argon2id| MK[Master key]
   MK -->|HKDF| AK[Auth key] -->|Argon2id again| S[(Server)]
   MK -->|HKDF| KEK[Key-encryption key] --> ACC[Account key]
-  ACC --> PRIV[X25519 private key]
+  ACC --> PRIV[Identity: X25519 + X-Wing]
   ENV[Environment key] -->|sealed to each member| S
   ENV -->|XChaCha20-Poly1305 + AAD| CT[Secret ciphertext] --> S
   PRIV -. opens .-> ENV
@@ -75,10 +82,10 @@ flowchart LR
 | Password stretching | Argon2id (64 MiB, t=3) in a Web Worker; the client refuses weak server-supplied parameters |
 | Key derivation | HKDF-SHA256, with separate branches for login and encryption |
 | Encryption | XChaCha20-Poly1305, AAD binds project, environment, secret, field and version |
-| Sharing | Sender-authenticated X25519 sealed boxes, plus remembered identicons and fingerprints for out-of-band verification |
+| Sharing | X-Wing (X25519 + ML-KEM-768) with X25519 sender authentication and an optional offline phrase, plus remembered identicons and fingerprints for out-of-band verification |
 | Unlock | WebAuthn PRF passkeys |
 | Sessions | Opaque `__Host-` cookie, HttpOnly, Secure, SameSite=Strict; only its hash is stored |
-| Libraries | Audited `@noble/*` (same code in the browser and the CLI), `hash-wasm` |
+| Libraries | `@noble/*` (same code in the browser and the CLI), `hash-wasm`. Earlier versions of the curves, ciphers and hashes packages were audited independently; `@noble/post-quantum` has not |
 
 Read the full threat model, including the honest limitations, in **[docs/SECURITY.md](docs/SECURITY.md)**. Every flaw found so far, with the attack, the fix and what's left, is in **[docs/FIXES.md](docs/FIXES.md)**. KeyVault has not had an independent security audit, so reviews are welcome.
 
@@ -118,6 +125,9 @@ kv run -- npm start                    # inject secrets into a process
 kv export --format dotenv              # or json / shell
 kv get DATABASE_URL
 kv doctor                              # exit code 2 on critical findings
+kv lock                                # write keyvault.lock, then commit it
+kv run --locked -- npm start           # refuse old or missing secrets
+kv scan --history                      # find your real secrets in git
 ```
 
 ## Self-host in one command
@@ -136,6 +146,8 @@ The installer asks for your domain, generates the database password and server k
 - **Sizing:** the defaults fit one 2 vCPU / 4 GB server, which comfortably handles 1–2k active users. On a bigger machine raise `APP_MEM`, `DB_MEM` and `PG_SHARED_BUFFERS` in `.env`. See [docs/SCALING.md](docs/SCALING.md).
 - **Docker image only:** `ghcr.io/eduvanthrahul-afk/keyvault-secrets-manager:latest` (amd64 and arm64)
 
+**Upgrading from 2.x to 3.0:** update the `kv` CLI everywhere first, then the server. Each account gets its post-quantum key the next time its owner signs in with the master password, and teammates are asked to verify the new fingerprint. Then rotate every environment key once, because copies recorded earlier are protected by X25519 alone.
+
 **Upgrading from 2.0:** update the `kv` CLI everywhere (including CI) before the server, because 2.0 can't read secrets saved by newer versions. Each member then confirms their existing access once per project. Rotating every environment key once moves old data to the new format; that revokes its access tokens, so issue new ones.
 
 **CLI:** `npm install -g https://github.com/eduvanthrahul-afk/keyvault-secrets-manager/releases/latest/download/keyvault-cli.tgz`
@@ -152,7 +164,7 @@ docker compose --profile monitoring up -d   # optional Prometheus + Grafana dash
 
 It runs on free tiers: a Docker web service (Render, Koyeb) plus free PostgreSQL (Neon, Supabase). See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#deployment).
 
-**Releasing:** pushing a tag such as `v2.0.0` runs [`release.yml`](.github/workflows/release.yml), which publishes the Docker image to GHCR and a GitHub Release containing `install.sh`, the compose bundle and the CLI.
+**Releasing:** pushing a tag such as `v3.0.0` runs [`release.yml`](.github/workflows/release.yml), which publishes the Docker image to GHCR and a GitHub Release containing `install.sh`, the compose bundle and the CLI.
 
 ## Testing
 

@@ -113,6 +113,21 @@ server stores SHA-256(authSecret) and Enc(wrapKey, envKey)
 
 Tokens are read-only, scoped to one environment, can expire, record last-use IP and time, and are revoked automatically when that environment's key is rotated. The CLI strips `KEYVAULT_TOKEN` from the child process environment and refuses plain HTTP to non-local hosts.
 
+## Tripwires
+A tripwire is a decoy access token. It has the same format as a real one and works on the same endpoint, but its key is random and opens only fake secrets made in the admin's browser. It never contains or wraps a real environment key. Any use is recorded, and project admins see an alert. Webhooks subscribed to `tripwire.triggered` are called at most once an hour per tripwire while the hit count stays exact.
+
+Members below admin are not told that tripwires exist: the endpoints refuse them, and the events are kept on a separate audit chain that only admins can read and verify. Requests for real and decoy tokens go through the same query, checks and rate limits. We have not measured timing differences.
+
+Limits: the server has to know which tokens are decoys, so its operator, or someone who steals the database, can tell them apart. A tripwire detects the use of a stolen token, not the theft itself. Send alerts to a channel that only admins can read.
+
+## Lockfile
+The CLI keeps no state, so by itself it cannot tell that a malicious server replays an old secret or leaves one out. `kv lock` writes `keyvault.lock`, which you commit: the environment id, the key version and, per secret, its id, version and `HMAC(HKDF(environment key, "lockfile"), project | env | id | version | name | value)`. The digests are keyed with the environment key, so the file reveals no names or values and even short values cannot be guessed. Each environment's entry has a MAC over all its fields. `kv verify` and `--locked` refuse a missing secret, an older version, other contents under the same version, a deleted secret that comes back, a changed key and an edited entry. Newer versions are accepted only if their ciphertext proves the version number (`kv2`); `--frozen` refuses any difference.
+
+Limits: the first lock trusts the server, and freshness is guaranteed back to the lock, not to this moment. A server can still hide newer versions and secrets that were never locked. After a key rotation the old digests cannot be checked, so `kv lock --accept-rotation` is needed; it still refuses missing or older secrets. The file shows how many secrets there are and how often they change.
+
+## Leak scan and redaction
+`kv scan` decrypts the environment and searches for the values themselves, raw and in common encodings, in the working tree, the staged files or all of git history. It runs locally, prints names and positions but never a value, and lists the values it did not search for because they are too short or too common. `kv run --redact` applies the same matching to a command's output. It is a safety net against accidents, not a barrier against a program that wants to leak a secret.
+
 ## Offboarding and rotation
 
 Removing a member deletes their sealed keys, but they may have kept a copy of an environment key or of the plaintext. So:
@@ -135,7 +150,7 @@ Each event is appended to a per-project (or per-user) chain: `hash_n = SHA-256(h
 ## Known limits (honest list)
 
 - **Trusting the code.** As with every browser-based E2E product, whoever controls the server can serve modified JavaScript. Mitigations are self-hosting, Subresource-Integrity-pinned builds, or using the CLI only. This is the main reason the CLI exists.
-- **Rollback on a first visit.** A new browser, and the stateless CLI, have no memory of earlier versions, so a malicious server could still show them a secret as it was at an older version (with that version's number), or leave secrets out. Detecting that needs an independent record outside the server.
+- **Rollback on a first visit.** A new browser has no memory of earlier versions, so a malicious server could still show it a secret as it was at an older version (with that version's number), or leave secrets out. The CLI has the same limit unless you use `--locked` with a committed [lockfile](#lockfile), which is an independent record outside the server.
 - **Data from before `kv2`.** Older ciphertexts have no version bound to them until the secret is next saved or its environment key is rotated, so rotate each environment once after upgrading. Older grants need one confirmation from each member, because nothing in them proves who sent them.
 - **Metadata** (who is in which project, when secrets change, approximate sizes) is visible to the server.
 - **JS memory** cannot be reliably zeroised. Keys are wiped best-effort.

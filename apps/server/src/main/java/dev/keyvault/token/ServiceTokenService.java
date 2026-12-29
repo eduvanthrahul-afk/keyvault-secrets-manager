@@ -13,6 +13,7 @@ import dev.keyvault.common.Rows;
 import dev.keyvault.common.Validation;
 import dev.keyvault.project.AccessService;
 import dev.keyvault.project.Role;
+import dev.keyvault.tripwire.TripwireService;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -43,9 +44,11 @@ public class ServiceTokenService {
     private final AuditService audit;
     private final RateLimiter limiter;
     private final dev.keyvault.common.KeyVaultMetrics metrics;
+    private final TripwireService tripwires;
 
     public ServiceTokenService(JdbcClient db, AccessService access, AuditService audit, RateLimiter limiter,
-                               dev.keyvault.common.KeyVaultMetrics metrics) {
+                               dev.keyvault.common.KeyVaultMetrics metrics, TripwireService tripwires) {
+        this.tripwires = tripwires;
         this.metrics = metrics;
         this.db = db;
         this.access = access;
@@ -72,9 +75,12 @@ public class ServiceTokenService {
         limiter.check(RateLimiter.Policy.SERVICE_TOKEN, "ip:" + client.ip());
 
         record Row(UUID id, String name, String verifier, UUID envId, UUID projectId, int keyVersion, int envKeyVersion,
-                   Instant lastUsed) {}
+                   Instant lastUsed, boolean tripwire) {}
+        // Decoys are looked up in the SAME statement: a second query for them would make a wrong secret
+        // answer measurably slower for one kind of token than for the other. Real tokens always win.
         Row row = db.sql("""
-                SELECT t.id, t.name, t.verifier, t.environment_id, e.project_id, t.key_version, e.key_version AS env_kv, t.last_used_at
+                SELECT t.id, t.name, t.verifier, t.environment_id, e.project_id, t.key_version, e.key_version AS env_kv, t.last_used_at,
+                       FALSE AS tripwire
                 FROM service_tokens t JOIN environments e ON e.id = t.environment_id
                 WHERE t.token_id = ? AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > ?)
                   -- FIX #3 (defence in depth): a token is only as good as its creator's CURRENT access.
@@ -83,11 +89,15 @@ public class ServiceTokenService {
                   AND EXISTS (SELECT 1 FROM project_members m WHERE m.project_id = e.project_id AND m.user_id = t.created_by
                               AND m.role IN ('DEVELOPER', 'ADMIN', 'OWNER'))
                   AND EXISTS (SELECT 1 FROM environment_key_grants g WHERE g.environment_id = e.id AND g.user_id = t.created_by)
+                UNION ALL
+                SELECT w.id, w.name, w.verifier, w.decoy_environment_id, w.decoy_project_id, 1, 1, w.last_hit_at, TRUE
+                FROM tripwires w WHERE w.token_id = ?
+                ORDER BY tripwire LIMIT 1
                 """)
-                .params(tokenId, Rows.now())
+                .params(tokenId, Rows.now(), tokenId)
                 .query((rs, i) -> new Row(Rows.uuid(rs, "id"), rs.getString("name"), rs.getString("verifier"),
                         Rows.uuid(rs, "environment_id"), Rows.uuid(rs, "project_id"), rs.getInt("key_version"),
-                        rs.getInt("env_kv"), Rows.instant(rs, "last_used_at")))
+                        rs.getInt("env_kv"), Rows.instant(rs, "last_used_at"), rs.getBoolean("tripwire")))
                 .optional().orElse(null);
         String presented = Codec.sha256B64u(Codec.fromB64u(m.group(2)));
         if (row == null || !Codec.constantTimeEquals(presented, row.verifier())) {
@@ -97,10 +107,13 @@ public class ServiceTokenService {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "token_stale", "Environment key was rotated; issue a new token");
         }
         if (row.lastUsed() == null || row.lastUsed().isBefore(Instant.now().minus(Duration.ofMinutes(1)))) {
-            db.sql("UPDATE service_tokens SET last_used_at = ?, last_used_ip = ? WHERE id = ?")
+            db.sql(row.tripwire() ? "UPDATE tripwires SET last_hit_at = ?, last_hit_ip = ? WHERE id = ?"
+                            : "UPDATE service_tokens SET last_used_at = ?, last_used_ip = ? WHERE id = ?")
                     .params(Rows.now(), client.ip(), row.id()).update();
         }
-        return Optional.of(new ServiceTokenPrincipal(row.id(), tokenId, row.name(), row.envId(), row.projectId(), row.keyVersion()));
+        // Counted here and not in fetchForToken: using the credential on ANY endpoint is the alarm.
+        if (row.tripwire()) tripwires.hit(row.id(), client);
+        return Optional.of(new ServiceTokenPrincipal(row.id(), tokenId, row.name(), row.envId(), row.projectId(), row.keyVersion(), row.tripwire()));
     }
 
     public List<TokenView> list(UserPrincipal p, UUID envId) {
@@ -123,6 +136,10 @@ public class ServiceTokenService {
         int active = db.sql("SELECT COUNT(*) FROM service_tokens WHERE environment_id = ? AND revoked_at IS NULL")
                 .param(envId).query(Integer.class).single();
         if (active >= 50) throw ApiException.badRequest("Too many active tokens for this environment");
+        // Same 409 as a duplicate real token, so registering a found token id does not reveal whether it is a decoy.
+        if (db.sql("SELECT EXISTS(SELECT 1 FROM tripwires WHERE token_id = ?)").param(req.tokenId()).query(Boolean.class).single()) {
+            throw new org.springframework.dao.DuplicateKeyException("token id in use");
+        }
         UUID id = UUID.randomUUID();
         Instant expires = req.expiresInDays() == null ? null : Instant.now().plus(Duration.ofDays(req.expiresInDays()));
         db.sql("""
@@ -156,6 +173,11 @@ public class ServiceTokenService {
 
     @Transactional
     public ServiceSecrets fetchForToken(ServiceTokenPrincipal t, dev.keyvault.secret.SecretService secrets) {
+        if (t.tripwire()) {
+            var decoy = tripwires.load(t);
+            return new ServiceSecrets(t.projectId(), t.environmentId(), decoy.environmentName(), decoy.environmentSlug(), t.keyVersion(),
+                    t.tokenId(), decoy.wrappedEnvKey(), decoy.secrets());
+        }
         record Env(String name, String slug, String wrapped) {}
         Env env = db.sql("SELECT e.name, e.slug, t.wrapped_env_key FROM service_tokens t JOIN environments e ON e.id = t.environment_id WHERE t.id = ?")
                 .param(t.id()).query((rs, i) -> new Env(rs.getString(1), rs.getString(2), rs.getString(3))).single();

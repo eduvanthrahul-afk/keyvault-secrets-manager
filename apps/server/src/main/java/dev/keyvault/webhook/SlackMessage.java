@@ -41,7 +41,7 @@ final class SlackMessage {
         String link = null;
         String projectId = payload.path("projectId").asText("");
         if (appOrigin != null && !appOrigin.isBlank() && !projectId.isEmpty()) {
-            String tab = event.startsWith("change_request.") ? "changes" : "secrets";
+            String tab = event.startsWith("change_request.") ? "changes" : event.startsWith("tripwire.") ? "tripwires" : "secrets";
             link = appOrigin.replaceAll("/+$", "") + "/app/p/" + projectId + "/" + tab;
         }
         String context = "`" + event + "`" + (link == null ? "" : " · <" + link + "|Open in KeyVault>");
@@ -74,6 +74,7 @@ final class SlackMessage {
             case "change_request.applied" -> esc(d.path("approvedBy").asText("Someone")) + " approved and applied a change request ("
                     + plural(count, "secret") + ")";
             case "change_request.rejected" -> esc(d.path("rejectedBy").asText("Someone")) + " rejected a change request";
+            case "tripwire.triggered" -> tripwire(d);
             default -> "Event `" + esc(event) + "`";
         };
     }
@@ -88,8 +89,24 @@ final class SlackMessage {
             case "change_request.opened" -> ":eyes:";
             case "change_request.applied" -> ":white_check_mark:";
             case "change_request.rejected" -> ":x:";
+            case "tripwire.triggered" -> ":rotating_light:";
             default -> ":key:";
         };
+    }
+
+    /** The user agent is chosen by the attacker: it goes inside a code span so Slack never turns it into a link. */
+    private static String tripwire(JsonNode d) {
+        String placement = d.path("placement").asText("");
+        String agent = code(d.path("userAgent").asText(""));
+        return "*Someone is using stolen credentials.* The decoy token \"" + esc(d.path("name").asText("")) + "\""
+                + (placement.isBlank() ? "" : " (planted in: " + esc(placement) + ")") + " was used "
+                + plural(d.path("hits").asInt(1), "time") + ".\nLast seen from `" + code(d.path("ip").asText("unknown address")) + "`"
+                + (agent.isBlank() ? "" : " with `" + agent + "`")
+                + ". Assume everything stored in the same place has leaked, and replace it.";
+    }
+
+    private static String code(String s) {
+        return esc(s.replaceAll("[`\\p{Cntrl}]", " ")).strip();
     }
 
     private static String plural(int n, String noun) {

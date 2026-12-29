@@ -13,8 +13,10 @@ export const SECTIONS: Section[] = [
   { to: 'compare', label: 'Compare', icon: 'diff', group: 'Secrets' },
   { to: 'health', label: 'Health', icon: 'shield', group: 'Secrets' },
 
+  { to: 'access', label: 'Access map', icon: 'reach', group: 'Access' },
   { to: 'members', label: 'Members', icon: 'users', group: 'Access' },
   { to: 'tokens', label: 'Access tokens', icon: 'terminal', group: 'Access', min: 'DEVELOPER' },
+  { to: 'tripwires', label: 'Tripwires', icon: 'bell', group: 'Access', min: 'ADMIN' },
 
   { to: 'environments', label: 'Environments', icon: 'layers', group: 'Project' },
   { to: 'activity', label: 'Activity', icon: 'activity', group: 'Project', min: 'DEVELOPER' },

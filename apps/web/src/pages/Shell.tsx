@@ -83,7 +83,7 @@ function ProjectNav({ project, projects }: { project: ProjectRoute; projects: Pr
       <nav className="section-nav" aria-label="Project sections">
         {project.groups.map(([group, sections]) => (
           <div key={group} role="group" aria-label={group}>
-            <div className="nav-group" aria-hidden="true">{group}</div>
+            {group !== sections[0]!.label && <div className="nav-group" aria-hidden="true">{group}</div>}
             {sections.map((s) => (
               <NavLink key={s.to} to={`/app/p/${project.id}/${s.to}`} className={navClass}>
                 <Icon name={s.icon} /> {s.label}
@@ -160,7 +160,7 @@ export function Shell() {
           <NavLink to="/app/send" className={navClass}><Icon name="send" /> One-time share</NavLink>
           <NavLink to="/app/account" className={navClass}><Icon name="user" /> Account &amp; security</NavLink>
           <div className="user-card">
-            <Identicon publicKey={vault.bundle?.publicKey} size={30} title="Your identicon" />
+            <Identicon publicKey={vault.bundle?.publicKey} size={30} title="Your seal" />
             <div className="grow">
               <div className="name">{vault.bundle?.user.displayName}</div>
               <div className="email">{vault.bundle?.user.email}</div>

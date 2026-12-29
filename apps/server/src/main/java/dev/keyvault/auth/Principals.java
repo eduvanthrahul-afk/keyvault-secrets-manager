@@ -14,7 +14,9 @@ public final class Principals {
 
     public record UserPrincipal(UUID userId, String email, UUID sessionId) {}
 
-    public record ServiceTokenPrincipal(UUID id, String tokenId, String name, UUID environmentId, UUID projectId, int keyVersion) {}
+    public record ServiceTokenPrincipal(UUID id, String tokenId, String name, UUID environmentId, UUID projectId, int keyVersion,
+                                        /** A decoy token (see TripwireService). Never let this reach a response. */
+                                        boolean tripwire) {}
 
     public static final class KvAuthentication extends AbstractAuthenticationToken {
         private final Object principal;

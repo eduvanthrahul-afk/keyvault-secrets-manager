@@ -7,5 +7,6 @@ export * from './insights';
 export * from './passkey';
 export * from './shamir';
 export * from './guardians';
+export * from './tripwire';
 export * from './lockfile';
 export * from './scan';

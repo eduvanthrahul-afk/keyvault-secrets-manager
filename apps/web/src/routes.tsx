@@ -10,6 +10,7 @@ import { Projects } from './pages/Projects';
 import { Shell } from './pages/Shell';
 
 // One chunk per page. A new project section also needs its line in lib/sections.ts.
+const Access = page(() => import('./pages/Access'), 'Access');
 const Account = page(() => import('./pages/Account'), 'Account');
 const Activity = page(() => import('./pages/ProjectExtras'), 'Activity');
 const Changes = page(() => import('./pages/Changes'), 'Changes');
@@ -26,6 +27,7 @@ const Secrets = page(() => import('./pages/Secrets'), 'Secrets');
 const SendCreate = page(() => import('./pages/Send'), 'SendCreate');
 const SendOpen = page(() => import('./pages/Send'), 'SendOpen');
 const Tokens = page(() => import('./pages/ProjectExtras'), 'Tokens');
+const Tripwires = page(() => import('./pages/Tripwires'), 'Tripwires');
 const Webhooks = page(() => import('./pages/Webhooks'), 'Webhooks');
 
 installWorkerKdf();
@@ -66,9 +68,11 @@ export default function AppRoutes() {
                   <Route path="webhooks" element={<Webhooks />} />
                   <Route path="health" element={<Health />} />
                   <Route path="compare" element={<Compare />} />
+                  <Route path="access" element={<Access />} />
                   <Route path="members" element={<Members />} />
                   <Route path="environments" element={<Environments />} />
                   <Route path="tokens" element={<Tokens />} />
+                  <Route path="tripwires" element={<Tripwires />} />
                   <Route path="activity" element={<Activity />} />
                   <Route path="settings" element={<ProjectSettings />} />
                 </Route>

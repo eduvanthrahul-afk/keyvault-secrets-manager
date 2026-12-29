@@ -3,6 +3,7 @@ import { Suspense, useState } from 'react';
 import { Link, Navigate, NavLink, Outlet, useOutletContext, useParams } from 'react-router-dom';
 import { Identicon } from '../components/Identicon';
 import { KeyTrustGate } from '../components/KeyTrust';
+import { TripwireBanner } from '../components/TripwireBanner';
 import { Button, Icon, SkeletonRows, Spinner } from '../components/ui';
 import { api, atLeast, type ProjectDetail } from '../lib/api';
 import { useVault } from '../lib/vault';
@@ -42,6 +43,7 @@ export function ProjectLayout() {
           </div>
         </div>
       </div>
+      {atLeast(p.role, 'ADMIN') && <TripwireBanner projectId={p.id} />}
       {rotation.length > 0 && atLeast(p.role, 'ADMIN') && (
         <div className="notice warn row" role="status">
           <Icon name="alert" />
@@ -74,7 +76,7 @@ function Onboarding({ project }: { project: ProjectDetail }) {
   });
   const steps = [
     { done: project.environments.some((e) => e.secretCount > 0), label: 'Add your first secret', hint: 'Or paste a .env file', to: 'secrets' },
-    { done: project.members.length > 1, label: 'Invite a teammate', hint: 'Verify their identicon', to: 'members' },
+    { done: project.members.length > 1, label: 'Invite a teammate', hint: 'Verify their seal', to: 'members' },
     { done: project.environments.some((e) => e.tokenCount > 0), label: 'Connect CI', hint: 'Create an access token', to: 'tokens' },
     { done: project.environments.some((e) => e.protected), label: 'Protect production', hint: 'Require reviews', to: 'environments' },
   ];
