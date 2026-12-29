@@ -20,8 +20,12 @@
 //
 // Shares are sealed with their owner's own key: the email a guardian sees comes from inside the sealed share, not from
 // the server, so a request for one person cannot be shown as a request for another.
+//
+// A share or a reply recorded today can open an account years from now, so both must be braided seals (braid.ts).
+// The older X25519-only format is refused in both directions.
 
 import { DEFAULT_KDF, deriveMasterKey, formatRecoveryKey, recoveryKeyBytes } from './account';
+import { BRAID_PREFIX, isBraidPublicKey } from './braid';
 import { CryptoError, fromB64u, fromUtf8, toB64u, utf8, wipe } from './encoding';
 import {
   context,
@@ -43,11 +47,17 @@ export const MAX_OPEN_REQUESTS = 5;
 export const MAX_BAD_REPLIES = 3;
 
 // ------------------------------------------------------------------- sealing
-// Every seal and key pair in this file goes through these. Keys are opaque strings of any length.
+// Every seal and key pair in this file goes through these.
+
+/** False for accounts from before v3 that have not signed in since. They can't hold a share until they do. */
+export const canBeGuardian = (publicKey: string): boolean => isBraidPublicKey(fromB64u(publicKey));
 
 type KeyPair = ReturnType<typeof generateKeyPair>;
 
 function sealJson(sender: KeyPair, recipientPublicKey: string, value: unknown, aad: Uint8Array): string {
+  if (!canBeGuardian(recipientPublicKey) || !isBraidPublicKey(sender.publicKey)) {
+    throw new CryptoError('Everyone involved has to sign in once to upgrade their identity first');
+  }
   const plain = utf8(JSON.stringify(value));
   try {
     return sealFrom(sender, fromB64u(recipientPublicKey), plain, aad);
@@ -57,6 +67,7 @@ function sealJson(sender: KeyPair, recipientPublicKey: string, value: unknown, a
 }
 
 function openJson(recipient: KeyPair, sealed: string, aad: Uint8Array): { sender: string; value: Record<string, unknown> } {
+  if (!sealed.startsWith(BRAID_PREFIX)) throw new CryptoError('Unsupported sealed-box version');
   const plain = openSealedFrom(recipient, sealed, aad);
   try {
     const value: unknown = JSON.parse(fromUtf8(plain));

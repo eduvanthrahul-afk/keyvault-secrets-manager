@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Suspense, useEffect, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { CommandPalette } from '../components/CommandPalette';
+import { GuardianNotice } from '../components/GuardianNotice';
 import { Identicon } from '../components/Identicon';
 import { Logo } from '../components/Logo';
 import { Button, Icon, Menu, Modal, SkeletonRows, anyDialogOpen, isTyping } from '../components/ui';
@@ -186,6 +187,7 @@ export function Shell() {
           </div>
         </header>
         <main className="main" id="main">
+          <GuardianNotice />
           <PageBoundary resetKey={location.pathname}>
             <Suspense fallback={<div className="page"><div className="panel"><SkeletonRows /></div></div>}><Outlet /></Suspense>
           </PageBoundary>

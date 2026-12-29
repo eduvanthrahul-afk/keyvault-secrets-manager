@@ -7,6 +7,7 @@ import { Identicon } from '../components/Identicon';
 import { Button, CopyButton, Field, Icon, Modal, PasswordMeter, Spinner, downloadText, errorMessage, timeAgo, useToast } from '../components/ui';
 import { api } from '../lib/api';
 import { useVault } from '../lib/vault';
+import { GuardiansSection } from './Guardians';
 import { EventList, VerifyBadge } from './ProjectExtras';
 
 /** Asks for the master password and returns the derived auth key (server re-verifies it). */
@@ -98,9 +99,9 @@ export function Account() {
 
       <div>
         <section className="section">
-          <div className="intro"><h3>Your identity</h3><p>Your identicon and fingerprint are derived from your public key. When someone adds you to a project, read them this fingerprint so they know the key really is yours.</p></div>
+          <div className="intro"><h3>Your identity</h3><p>Your seal and fingerprint are derived from your public key. When someone adds you to a project, read them this fingerprint so they know the key really is yours.</p></div>
           <div className="row wrap" style={{ '--gap': '20px' } as React.CSSProperties}>
-            <Identicon publicKey={pk} size={72} title="Your identicon" />
+            <Identicon publicKey={pk} size={72} title="Your seal" />
             <div className="stack" style={{ '--gap': '6px' } as React.CSSProperties}>
               <span className="fingerprint" style={{ fontSize: 'var(--t-sm)' }}>{fingerprint(b64.decode(pk))}</span>
               <span className="xs faint">X25519 public key · {pk.slice(0, 12)}…</span>
@@ -187,6 +188,8 @@ export function Account() {
           <div><Button onClick={() => setDialog('recovery')}><Icon name="key" /> Create a new recovery key</Button></div>
         </section>
 
+        <GuardiansSection />
+
         <section className="section">
           <div className="intro"><h3>Signed-in sessions</h3><p>Sessions end after 30 minutes idle or 12 hours total.</p></div>
           <div className="stack">
@@ -236,10 +239,11 @@ export function Account() {
           } finally { wipe(prf); }
           toast('Passkey added. You can now unlock with it.'); setDialog(null); qc.invalidateQueries({ queryKey: ['passkeys'] }); refreshAll();
         }} />
-      <ConfirmPassword open={dialog === 'recovery'} title="Replace recovery key" description="Your current recovery key will stop working." action="Create new key"
+      <ConfirmPassword open={dialog === 'recovery'} title="Replace recovery key" description="Your current recovery key will stop working. If you have guardians, their shares stop working too and you will need to choose them again." action="Create new key"
         onClose={() => setDialog(null)} onConfirm={async (authKey) => {
           const r = rotateRecoveryKey(vault.account!);
           await api.account.rotateRecovery({ currentAuthKey: authKey, ...r.request });
+          qc.invalidateQueries({ queryKey: ['guardians'] });
           setNewRecovery(r.recoveryKey); setDialog(null);
         }} />
       <ConfirmPassword open={dialog === 'delete'} title="Delete your account?" description="This permanently deletes your keys. Anything only you could decrypt is gone for good." action="Delete account" danger

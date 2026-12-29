@@ -1,4 +1,4 @@
-import { parseRecoveryKey, recoverAccount, MIN_PASSWORD_LENGTH } from '@keyvault/crypto';
+import { b64, parseRecoveryKey, recoverAccount, MIN_PASSWORD_LENGTH } from '@keyvault/crypto';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { Identicon } from '../components/Identicon';
@@ -7,6 +7,7 @@ import { Button, CopyButton, Field, Icon, PasswordMeter, downloadText, errorMess
 import { passkeysSupported } from '../lib/passkey';
 import { api } from '../lib/api';
 import { useVault } from '../lib/vault';
+import { GuardianRecovery } from './GuardianRecovery';
 
 function AuthLayout({ children, quote }: { children: ReactNode; quote?: ReactNode }) {
   return (
@@ -148,7 +149,7 @@ export function Register() {
   );
 }
 
-function EmergencyKit({ email, recoveryKey, onDone }: { email: string; recoveryKey: string; onDone: () => void }) {
+function EmergencyKit({ email, recoveryKey, note, onDone }: { email: string; recoveryKey: string; note?: ReactNode; onDone: () => void }) {
   const [saved, setSaved] = useState(false);
   const kit = `KeyVault Emergency Kit\n======================\n\nAccount: ${email}\nCreated: ${new Date().toISOString()}\n\nRecovery key:\n${recoveryKey}\n\nThis key can reset your master password and decrypt your account.\nStore it offline (print it, or keep it in a separate password manager).\nAnyone who has this key and knows your email can reset your password, so guard it like the password itself.\n`;
   return (
@@ -157,6 +158,7 @@ function EmergencyKit({ email, recoveryKey, onDone }: { email: string; recoveryK
         <h1>Save your Emergency Kit</h1>
         <p className="sub">If you forget your master password, this recovery key is the only way back into your vault.</p>
       </div>
+      {note}
       <div className="reveal-box recovery-key" aria-label="Recovery key">{recoveryKey}</div>
       <div className="row wrap">
         <Button onClick={() => { downloadText('keyvault-emergency-kit.txt', kit); setSaved(true); }}>Download kit</Button>
@@ -172,8 +174,22 @@ function EmergencyKit({ email, recoveryKey, onDone }: { email: string; recoveryK
   );
 }
 
+/** Sets a new master password with the recovery key. `expectedOwner` pins whose vault the server must hand over. */
+async function resetPassword(email: string, recoveryKey: string, password: string, expectedOwner?: string): Promise<string> {
+  const parsed = parseRecoveryKey(recoveryKey);
+  const start = await api.auth.recoverStart(email, parsed.verifier);
+  const result = await recoverAccount(parsed.kek, start, password);
+  if (expectedOwner && b64.encode(result.unlocked.identity.publicKey) !== expectedOwner) {
+    throw new Error('The server returned a different vault than the one your guardians hold shares for. Nothing was changed. Do not continue.');
+  }
+  await api.auth.recoverComplete({ recoveryToken: start.recoveryToken, ...result.request });
+  return result.recoveryKey;
+}
+
 export function Recover() {
   const navigate = useNavigate();
+  const [mode, setMode] = useState<'key' | 'guardians'>('key');
+  const [note, setNote] = useState<ReactNode>(null);
   const [email, setEmail] = useState('');
   const [key, setKey] = useState('');
   const [password, setPassword] = useState('');
@@ -182,7 +198,7 @@ export function Recover() {
   const [newKey, setNewKey] = useState<string | null>(null);
 
   if (newKey) {
-    return <EmergencyKit email={email} recoveryKey={newKey} onDone={() => navigate('/login', { replace: true })} />;
+    return <EmergencyKit email={email} recoveryKey={newKey} note={note} onDone={() => navigate('/login', { replace: true })} />;
   }
 
   async function submit(e: FormEvent) {
@@ -191,16 +207,37 @@ export function Recover() {
     setBusy(true);
     setError(null);
     try {
-      const parsed = parseRecoveryKey(key);
-      const start = await api.auth.recoverStart(email, parsed.verifier);
-      const result = await recoverAccount(parsed.kek, start, password);
-      await api.auth.recoverComplete({ recoveryToken: start.recoveryToken, ...result.request });
-      setNewKey(result.recoveryKey);
+      setNewKey(await resetPassword(email, key, password));
     } catch (err) {
       setError(errorMessage(err));
     } finally {
       setBusy(false);
     }
+  }
+
+  const choice = (
+    <div className="recover-choice" role="group" aria-label="How to recover">
+      <button type="button" aria-pressed={mode === 'key'} onClick={() => setMode('key')}><Icon name="key" /> I have my recovery key</button>
+      <button type="button" aria-pressed={mode === 'guardians'} onClick={() => setMode('guardians')}><Icon name="users" /> Ask my guardians</button>
+    </div>
+  );
+
+  if (mode === 'guardians') {
+    return (
+      <AuthLayout quote={<>The server passes messages along but cannot read your guardians' shares. They are put back together in this tab.</>}>
+        <GuardianRecovery choice={choice} email={email} onEmail={setEmail} onReset={async (recovered, newPassword) => {
+          const fresh = await resetPassword(email, recovered.recoveryKey, newPassword, recovered.ownerPublicKey);
+          setNote(
+            <>
+              <div className="notice">Your guardians' shares were used up. After signing in, choose guardians again under Account &amp; security.</div>
+              {!recovered.ownerVerified && <div className="notice warn">None of these guardians had checked your key with you before. Make sure your old secrets open before you save new ones.</div>}
+            </>,
+          );
+          setNewKey(fresh);
+        }} />
+        <p className="small muted"><Link to="/login">Back to sign in</Link></p>
+      </AuthLayout>
+    );
   }
 
   return (
@@ -209,6 +246,7 @@ export function Recover() {
         <h1>Recover your account</h1>
         <p className="sub">Use the recovery key from your Emergency Kit to set a new master password. You'll get a new recovery key afterwards and all other sessions will be signed out.</p>
       </div>
+      {choice}
       <form className="stack" style={{ '--gap': '14px' } as React.CSSProperties} onSubmit={submit} noValidate>
         <Field label="Email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required />
         <Field label="Recovery key" value={key} onChange={(e) => setKey(e.target.value)} placeholder="KV1-XXXXX-XXXXX-…" code required autoComplete="off" spellCheck={false} />

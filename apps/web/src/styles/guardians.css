@@ -1,0 +1,72 @@
+/* Guardians: setup and status in Account, app-wide notices, and "Ask my guardians" on /recover. */
+
+/* A key whose blade is cut into one piece per guardian. */
+.quorum { display: flex; align-items: center; gap: 4px; height: 18px; flex: none; }
+.quorum .bow { width: 18px; height: 18px; border-radius: 50%; border: 4px solid var(--border-strong); transition: border-color 200ms; }
+.quorum .bow[data-done] { border-color: var(--success); }
+.quorum .piece { width: 26px; height: 7px; background: var(--surface-3); position: relative; transition: background-color 200ms; }
+.quorum .piece:last-child { border-radius: 0 3px 3px 0; }
+.quorum .piece::after { content: ''; position: absolute; right: 5px; top: 100%; width: 6px; height: 4px; background: inherit; }
+.quorum .piece:nth-child(odd)::after { right: 12px; height: 5px; }
+.quorum .piece[data-on] { background: var(--success); }
+/* The gap after the last piece that is needed; everything beyond it is spare. */
+.quorum .piece[data-last] { margin-right: 6px; }
+.quorum .piece[data-last] ~ .piece[data-on] { opacity: 0.45; }
+
+.guardian-notices { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 8px; }
+.guardian-notices > :last-child { margin-bottom: 20px; }
+.guardian-notice { align-items: center; }
+.guardian-notice > svg { flex: none; }
+.guardian-notice p { color: var(--text-2); margin-top: 1px; }
+@media (max-width: 640px) {
+  .guardian-notice { flex-wrap: wrap; align-items: flex-start; }
+  .guardian-notice > .btn { width: 100%; }
+}
+
+.guardians { scroll-margin-top: 64px; }
+.guardians .member > div:nth-child(2) { min-width: 0; }
+.guardians .clip, .pick .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guardians .quorum-head { justify-content: flex-start; }
+.guardians .gone { width: 32px; height: 32px; display: grid; place-items: center; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text-3); }
+.held-row[data-waiting] { background: var(--warning-soft); }
+@media (max-width: 640px) {
+  .guardians .guardian-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .guardians .guardian-row > :last-child { grid-column: auto; }
+}
+
+.facts { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); color: var(--text-2); }
+.facts li { display: flex; gap: 8px; align-items: flex-start; }
+.facts svg { flex: none; margin-top: 3px; color: var(--text-3); }
+.facts svg.yes { color: var(--success); }
+.facts svg.warn { color: var(--warning); }
+
+.pick-list { max-height: 340px; overflow-y: auto; }
+.pick { border-top: 1px solid var(--border); }
+.pick:first-child { border-top: 0; }
+.pick[data-on] { background: var(--surface-2); }
+.pick > label { display: flex; align-items: center; gap: 12px; padding: 10px 14px; cursor: pointer; }
+.pick input[type='checkbox'] { width: 16px; height: 16px; flex: none; accent-color: var(--primary-bg); }
+.pick .who { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: var(--fs-sm); }
+.pick > .notice { margin: 0 14px 12px; }
+.pick-verify { padding: 4px 14px 14px 42px; }
+@media (max-width: 640px) { .pick-verify { padding-left: 14px; } }
+
+.need { display: flex; flex-direction: column; gap: 12px; }
+.need-options { display: inline-flex; gap: 2px; padding: 3px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); }
+.need-options button { min-width: 36px; height: 28px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: 500 var(--fs-sm) var(--font); cursor: pointer; }
+.need-options button:hover { color: var(--text); }
+.need-options button[aria-pressed='true'] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+
+.call-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; font-size: var(--fs-sm); color: var(--text-2); }
+.call-steps b { color: var(--text); font-weight: 600; }
+.guardian-code-input.input { height: 46px; font-size: 18px; letter-spacing: 0.04em; font-variant-numeric: tabular-nums; }
+
+.guardian-code { display: grid; grid-template-columns: repeat(5, auto); justify-content: space-between; padding: 18px 14px; border-radius: var(--radius); background: var(--code-bg); border: 1px solid var(--border); font: 500 21px/1 var(--mono); font-variant-numeric: tabular-nums; }
+@media (max-width: 420px) { .guardian-code { font-size: 18px; padding: 18px 10px; } }
+
+.recover-choice { display: grid; gap: 2px; grid-template-columns: 1fr 1fr; padding: 3px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); }
+.recover-choice button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 34px; padding: 4px 8px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); font: 500 var(--fs-xs) / 1.25 var(--font); cursor: pointer; }
+.recover-choice button svg { flex: none; }
+.recover-choice button[aria-pressed='true'] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+.auth-card details summary { cursor: pointer; color: var(--text-2); }
+.auth-card details > * + * { margin-top: 10px; }

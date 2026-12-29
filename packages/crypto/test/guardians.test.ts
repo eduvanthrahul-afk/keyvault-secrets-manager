@@ -2,6 +2,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import {
   answerHelpRequest,
   b64,
+  BRAID_PREFIX,
+  canBeGuardian,
   combineReplies,
   combineShares,
   createGuardianSet,
@@ -15,7 +17,11 @@ import {
   openGuardianShare,
   openReply,
   parseGuardianCode,
+  publicKeyFromPrivate,
   randomBytes,
+  sealFrom,
+  context,
+  utf8,
   recoveryKeyBytes,
   replyProgress,
   splitSecret,
@@ -242,6 +248,25 @@ describe('guardians', () => {
   it('says when nobody had verified the owner', async () => {
     const r = await answerHelpRequest(team[0]!, open(0), 'unverified', [request], request.code);
     expect(combineReplies([openReply(request, r!.sealedReply), { ...replies[1]!, ownerVerified: false }])?.ownerVerified).toBe(false);
+  });
+
+  it('never falls back to seals a quantum computer could open', async () => {
+    const privateKey = randomBytes(32); // an account from before v3
+    const classic = { privateKey, publicKey: publicKeyFromPrivate(privateKey) };
+    const old = b64.encode(classic.publicKey);
+    expect(canBeGuardian(old)).toBe(false);
+    expect(canBeGuardian(team[0]!.publicKey)).toBe(true);
+    const g = team.map((t) => ({ userId: t.id, publicKey: t.publicKey }));
+    expect(() => createGuardianSet(ada, [g[0]!, { userId: newId(), publicKey: old }], 2, recoveryKey)).toThrow(/upgrade/);
+    expect(() => createGuardianSet({ ...ada, identity: classic }, g, 2, recoveryKey)).toThrow(/upgrade/);
+    for (const box of [...set.shares.map((s) => s.sealedShare), ...sealed]) {
+      expect(box.startsWith(BRAID_PREFIX)).toBe(true);
+      expect(box.length).toBeLessThan(32_000);
+    }
+    // A server that breaks X25519 and sends a downgraded reply is refused even with the right code.
+    const downgraded = sealFrom(classic, request.keys.publicKey, utf8(JSON.stringify({ ...replies[0], code: request.code, email: request.email })), context('guardian-reply', request.id));
+    expect(downgraded.startsWith('kv2s.')).toBe(true);
+    expect(() => openReply(request, downgraded)).toThrow(/version/);
   });
 
   it('rejects unsafe sets', () => {
