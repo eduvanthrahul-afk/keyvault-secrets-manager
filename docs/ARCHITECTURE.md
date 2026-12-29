@@ -54,6 +54,8 @@ sequenceDiagram
 | `token` | machine identities and the `/api/v1/service` endpoint |
 | `audit` | hash-chained append-only log + verification |
 | `send` | one-time encrypted links |
+| `tripwire` | decoy tokens, their fake secrets, hit timeline and throttled alerts |
+| `guardian` | relays sealed recovery shares and replies; cannot open any of them |
 | `common` | problem-detail errors, rate limiter, codecs, server-side crypto |
 
 Design choices worth calling out:
@@ -72,7 +74,11 @@ users ─┬─< sessions
        ├─< project_members >── projects ─< environments ─┬─< environment_key_grants >── users
        └─< sends                                         ├─< secrets ─< secret_versions
                                                          └─< service_tokens
-audit_chain_heads ─< audit_events      (keyed by "project:<id>" / "user:<id>")
+projects ─< tripwires ─┬─< tripwire_secrets
+                       └─< tripwire_hits
+users ── guardian_sets ─┬─< guardian_shares >── users
+                        └─< guardian_requests ─< guardian_replies
+audit_chain_heads ─< audit_events      (keyed by "project:<id>" / "tripwires:<id>" / "user:<id>")
 ```
 
 ## Concurrency guarantees

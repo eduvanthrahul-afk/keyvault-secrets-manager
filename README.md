@@ -173,11 +173,11 @@ It runs on free tiers: a Docker web service (Render, Koyeb) plus free PostgreSQL
 
 | Suite | What it covers | Command |
 |---|---|---|
-| Crypto (38) | Round trips, tampering, ciphertext substitution, KDF downgrade, public-key substitution, references, health rules | `npm test` |
-| CLI (13) | Local decryption, safe process spawning on Windows | `npm test` |
-| API (39) | Real PostgreSQL: auth, CSRF, RBAC, versioning, rotation, audit-chain tampering, change requests, signed webhooks, SSRF | `cd apps/server && ./mvnw verify` |
+| Crypto (111) | Round trips, tampering, ciphertext substitution, KDF downgrade, public-key substitution, post-quantum sharing, guardian shares, decoys, leak scanning | `npm test` |
+| CLI (34) | Local decryption, lockfile, leak scan, git hook, output redaction, safe process spawning on Windows | `npm test` |
+| API (63) | Real PostgreSQL: auth, CSRF, RBAC, versioning, rotation, audit-chain tampering, change requests, signed webhooks, SSRF, tripwires, guardians | `cd apps/server && ./mvnw verify` |
 | End-to-end (20 checks) | Two users, sharing, the CLI binary, rotation, token revocation | `npm run e2e` |
-| Browser (14) | Full UI flows, a server that replays old secrets or plants its own keys, passkeys via a virtual authenticator, phone layout, no CSP violations | `npm run test:ui` |
+| Browser (26) | Full UI flows, a server that replays old secrets or plants its own keys, guardian recovery, a stolen decoy, upgrading an old account, passkeys via a virtual authenticator, phone layout, no CSP violations | `npm run test:ui` |
 
 **Performance** (`npm run load:bench`, 32 connections, 60 secrets per response, single laptop):
 

@@ -37,7 +37,7 @@ describe('scan', () => {
     expect(hits(JSON.stringify({ k: KEY }))).toEqual(['KEY:1:JSON-escaped']);
     expect(hits(JSON.stringify(KEY).replace('/', '\\/'))).toEqual(['KEY:1:JSON-escaped']);
     expect(hits(JSON.stringify(KEY).replace('Ö', '\\u00d6'))).toEqual(['KEY:1:JSON-escaped']);
-    expect(hits(JSON.stringify(KEY).replace('&', '\\u0026'))).toEqual(['KEY:1:JSON-escaped']);
+    expect(hits(JSON.stringify(KEY).replaceAll('&', '\\u0026'))).toEqual(['KEY:1:JSON-escaped']);
   });
 
   it('finds multi-line values with other line endings, on one line, indented or wrapped', () => {

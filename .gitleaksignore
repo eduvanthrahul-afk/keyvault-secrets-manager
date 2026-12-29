@@ -1,0 +1,5 @@
+# Checked by hand: made-up demo values in the screenshot script, and the cipher name "XChaCha20-Poly1305".
+3689afdf54c6d7fd52a11f16aa4fa91f6260ffa3:scripts/screenshots.ts:generic-api-key:104
+3689afdf54c6d7fd52a11f16aa4fa91f6260ffa3:scripts/screenshots.ts:generic-api-key:108
+3689afdf54c6d7fd52a11f16aa4fa91f6260ffa3:scripts/screenshots.ts:generic-api-key:112
+b3b68bc2cdf8bb724645d474d515196c148e6aaf:apps/web/src/pages/Landing.tsx:generic-api-key:18

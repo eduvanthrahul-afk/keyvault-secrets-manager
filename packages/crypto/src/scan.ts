@@ -40,7 +40,7 @@ export function skipReason(name: string, value: string): string | null {
   if (utf8(v).length < MIN_SCAN_LENGTH) return `shorter than ${MIN_SCAN_LENGTH} characters`;
   if (new Set(v).size < 5) return 'too repetitive';
   if (COMMON.has(v.toLowerCase())) return 'a common word';
-  const url = /^[a-z][a-z0-9+.-]*:\/\/(?:([^/?#]*)@)?[^/?#]*([^?#]*)(.*)$/i.exec(v);
+  const url = /^[a-z][a-z0-9+.-]*:\/\/(?:([^/?#]*)@)?[^/?#]*([^?#]*)([\s\S]*)$/i.exec(v);
   if (url) {
     const [user = '', password = ''] = (url[1] ?? '').split(':');
     const plain = !url[3] && wordy(url[2]!) && wordy(user) && (!password || password.length < 4 || COMMON.has(password.toLowerCase()));
