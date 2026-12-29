@@ -369,7 +369,7 @@ function RotateKey({ env, onClose }: { env: EnvironmentView; onClose: () => void
       }
     },
     onSuccess: (r) => {
-      toast(`Rotated to key v${r.newKeyVersion}: ${r.secretsReencrypted} secrets re-encrypted, ${r.tokensRevoked} tokens revoked`);
+      toast(`Rotated to key v${r.newKeyVersion}: ${r.secretsReencrypted} ${r.secretsReencrypted === 1 ? 'secret' : 'secrets'} re-encrypted, ${r.tokensRevoked} ${r.tokensRevoked === 1 ? 'token' : 'tokens'} revoked`);
       qc.invalidateQueries({ queryKey: ['secrets', env.id] });
       qc.invalidateQueries({ queryKey: ['projects'] });
       refetch();
@@ -383,7 +383,7 @@ function RotateKey({ env, onClose }: { env: EnvironmentView; onClose: () => void
       description="Your browser decrypts every secret and every past version, encrypts them under a fresh key, and seals that key to the people you keep below."
       footer={<><Button onClick={onClose}>Cancel</Button><Button variant="brass" busy={rotate.isPending} disabled={unverified.some((m) => !confirmed.has(m.userId)) || classic.length > 0 || (usePhrase && !known && !stored)} onClick={() => rotate.mutate()}><Icon name="rotate" /> Rotate key</Button></>}>
       <div className="notice warn small">
-        All {env.tokenCount} access tokens for {env.name} stop working, because they hold the old key. Issue new ones afterwards.
+        {env.tokenCount === 1 ? `The access token for ${env.name} stops working, because it holds the old key. Issue a new one afterwards.` : `All ${env.tokenCount} access tokens for ${env.name} stop working, because they hold the old key. Issue new ones afterwards.`}
         Rotation protects future changes; if someone may have copied secret values, change those values at their source too.
       </div>
       <div className="field">

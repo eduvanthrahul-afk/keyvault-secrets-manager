@@ -164,7 +164,6 @@ try {
   const page = await open(mara.email);
   await page.getByRole('link', { name: 'payments-api' }).first().click();
   const section = (name: string) => page.getByRole('navigation', { name: 'Project sections' }).getByRole('link', { name }).click();
-  await page.getByRole('button', { name: 'Dismiss' }).click();
   await page.getByRole('button', { name: 'Reveal DATABASE_URL' }).click();
   await shoot(page, 'secrets');
   await section('Compare');
