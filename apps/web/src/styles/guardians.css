@@ -23,6 +23,8 @@
   .guardian-notice > .btn { width: 100%; }
 }
 
+.auth-card .notice > svg, .guardians .notice > svg, .modal .notice > svg { flex: none; margin-top: 2px; }
+
 .guardians { scroll-margin-top: 64px; }
 .guardians .member > div:nth-child(2) { min-width: 0; }
 .guardians .clip, .pick .clip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

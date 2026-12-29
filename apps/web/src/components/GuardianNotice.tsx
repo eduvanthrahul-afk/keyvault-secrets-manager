@@ -6,7 +6,7 @@ import { Button, Icon, errorMessage, timeAgo, useToast } from './ui';
 import '../styles/guardians.css';
 
 /** Someone is trying to recover the signed-in user's account. */
-export function RecoveryAlarm() {
+function RecoveryAlarm() {
   const { data } = useGuardianOverview();
   const toast = useToast();
   const qc = useQueryClient();
@@ -30,12 +30,12 @@ export function RecoveryAlarm() {
   );
 }
 
-/** App-wide notices. The Account page shows the same things in place, so nothing is repeated there. */
+/** App-wide notices. The Account page shows all but the alarm in place, so those are not repeated there. */
 export function GuardianNotice() {
   const { pathname } = useLocation();
   const { data } = useGuardianOverview();
   const { held } = useHeldShares();
-  if (pathname.startsWith('/app/account')) return null;
+  if (pathname.startsWith('/app/account')) return <div className="guardian-notices"><RecoveryAlarm /></div>;
   const set = data?.set;
   return (
     <div className="guardian-notices">

@@ -2,7 +2,6 @@ import { answerHelpRequest, canBeGuardian, createGuardianSet, GUARDIAN_CODE_DIGI
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { RecoveryAlarm } from '../components/GuardianNotice';
 import { Identicon } from '../components/Identicon';
 import { KeyChanged, VerifyIdentity } from '../components/KeyTrust';
 import { Quorum } from '../components/Quorum';
@@ -38,7 +37,6 @@ export function GuardiansSection() {
           <p>People who can help you back in if you lose both your master password and your recovery key. Your recovery key is cut into pieces and each guardian holds one. It takes several of them together, so no single person can get in.</p>
         </div>
         <div className="stack">
-          <RecoveryAlarm />
           {overview.isLoading ? <Spinner /> : set ? (
             <MyGuardians set={set} onSetUp={() => setDialog('setup')} onRemove={() => setDialog('remove')} />
           ) : (
@@ -115,7 +113,7 @@ function MyGuardians({ set, onSetUp, onRemove }: { set: GuardianSetView; onSetUp
           );
         })}
       </div>
-      <Facts can={[`${set.threshold} of them together, after you call them, can give this browser your recovery key back`]}
+      <Facts can={[`After you call them, ${set.threshold} of them together can give you your recovery key back`]}
         cannot={[set.threshold === 2 ? 'One guardian alone learns nothing' : `Fewer than ${set.threshold} guardians learn nothing`, 'The server only keeps sealed pieces it cannot open']}
         warn={`If ${set.threshold} of them work together behind your back, they can take over your account. Pick people who would not.`} />
       <div className="row wrap">
@@ -218,14 +216,14 @@ function SetUpDialog({ open, previous, onClose }: { open: boolean; previous: Gua
           </div>
           {total >= 2 && (
             <div className="need">
-              <div className="row spread wrap">
+              {total > 2 && <div className="row spread wrap">
                 <span className="label" id="need-label">How many must help?</span>
                 <div className="need-options" role="group" aria-labelledby="need-label">
                   {Array.from({ length: total - 1 }, (_, i) => i + 2).map((n) => (
                     <button key={n} type="button" aria-pressed={n === need} onClick={() => setNeed(n)}>{n}<span className="sr-only"> of {total}</span></button>
                   ))}
                 </div>
-              </div>
+              </div>}
               <Quorum total={total} need={need} filled={need} label="" />
               <p className="small">{need === total
                 ? <><b>All {total}</b> must help. If you lose touch with one of them, this no longer works. Adding one more person is safer.</>

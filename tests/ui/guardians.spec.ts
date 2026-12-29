@@ -7,7 +7,7 @@ const SHOTS = process.env.GUARDIAN_SHOTS;
 
 interface User { page: Page; email: string; name: string }
 
-async function shot(page: Page, name: string) {
+async function shot(page: Page, name: string, at?: string) {
   if (!SHOTS) return;
   const size = page.viewportSize()!;
   for (const theme of ['light', 'dark'] as const) {
@@ -16,6 +16,7 @@ async function shot(page: Page, name: string) {
   }
   await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
   await page.setViewportSize({ width: 390, height: 844 });
+  if (at) await page.locator(at).scrollIntoViewIfNeeded();
   await page.waitForTimeout(150);
   await page.screenshot({ path: `${SHOTS}/${name}-390.png` });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
@@ -112,7 +113,7 @@ test('two of three guardians get the owner back in after the password is lost', 
   const [ada, bob, carol, dan] = [await newUser(browser, 'Ada'), await newUser(browser, 'Bob'), await newUser(browser, 'Carol'), await newUser(browser, 'Dan')];
   await projectWith(ada, [bob, carol, dan]);
   await setUpGuardians(ada, [bob, carol, dan]);
-  await shot(ada.page, 'owner');
+  await shot(ada.page, 'owner', '#guardians .panel');
 
   // Bob sees he was picked, checks Ada's key and accepts
   await unlockAgain(bob.page);
@@ -188,7 +189,8 @@ test('two of three guardians get the owner back in after the password is lost', 
   // the shares are used up
   await lost.page.getByRole('link', { name: 'Account & security' }).click();
   await expect(lost.page.getByText('Your guardians need to be set up again.')).toBeVisible();
-  await shot(lost.page, 'ended');
+  await lost.page.locator('#guardians').scrollIntoViewIfNeeded();
+  await shot(lost.page, 'ended', '#guardians .notice');
   await unlockAgain(bob.page);
   await expect(bob.page.getByRole('heading', { name: 'Guardians', exact: true })).toBeVisible();
   await expect(bob.page.locator('.held-row')).toHaveCount(0);
