@@ -1,114 +1,85 @@
 import { readFileSync } from 'node:fs';
-import { launch } from './spawn';
 import { parseArgs } from 'node:util';
-import { analyzeHealth } from '@keyvault/crypto';
-import { buildEnv, CliError, dryRunText, doctorJson, fetchEnvironment, format, formatNames, parseFailOn, resolveAll, shouldFail, writeSecretFile } from './core';
+import { OPTIONS, out, STRICT, warn, type Command, type Context, type Options } from './command';
+import { hook } from './commands/hook';
+import { lock, verify } from './commands/lock';
+import { run } from './commands/run';
+import { scan } from './commands/scan';
+import { doctor, exportCmd, get, list, whoami } from './commands/secrets';
+import { CliError, fetchEnvironment } from './core';
+import { requireLock } from './lock';
 
-const HELP = `kv: KeyVault CLI
+const COMMANDS: Command[] = [run, list, exportCmd, get, whoami, doctor, lock, verify, scan, hook];
 
-Secrets are fetched as ciphertext and decrypted locally with your access token.
-
-Usage:
-  kv run [--no-override] [--dry-run] -- <command> [args...]   Run a command with secrets as env vars
-                                                  (--dry-run prints the injected names and command, and does not start it)
-  kv list                                         Print secret names only (never values)
-  kv export [--format dotenv|json|shell] [--out <file> [--force]]
-                                                  Print secrets (default: dotenv), or write them to a file
-                                                  (created with mode 0600; --force overwrites an existing file)
-  kv get <NAME>                                   Print one secret's value
-  kv whoami                                       Show which project/environment the token reads
-  kv doctor [--json] [--fail-on critical|warning] Check secrets for leaks, weak values, broken references
-                                                  (--json prints a JSON report; exit code 2 on critical findings,
-                                                  or on warnings too with --fail-on warning)
-
-Values may reference other secrets (\${HOST}:\${PORT}); they are resolved locally before use.
-
-Configuration (flags override environment variables):
+const CONFIGURATION = `Configuration (flags override environment variables):
   KEYVAULT_TOKEN            Access token (kvs_…), created under Project → Access tokens
   KEYVAULT_TOKEN_FILE       Path to a file holding the token (Docker/Kubernetes secrets)
   --token                   Same, but visible to other users via the process list; avoid it
   --url,   KEYVAULT_URL     Server URL (default http://localhost:8080)
 `;
 
+const HELP = `kv: KeyVault CLI
+
+Secrets are fetched as ciphertext and decrypted locally with your access token.
+
+Use secrets:
+  kv run [options] -- <command> [args...]   Run a command with secrets as env vars
+                                            (--redact masks them in its output)
+  kv list                                   Print secret names only (never values)
+  kv export [--format dotenv|json|shell]    Print secrets, or write them with --out <file>
+  kv get <NAME>                             Print one secret's value
+  kv whoami                                 Show which project/environment the token reads
+
+Check them:
+  kv doctor                                 Find weak values, live keys in the wrong place, broken references
+  kv lock                                   Record the current state in keyvault.lock, to be committed
+  kv verify                                 Detect a server that serves old secrets or leaves some out
+                                            (or add --locked to run, export, get and scan)
+  kv scan [paths] [--staged|--history]      Find the real secret values in files or git history
+  kv hook install                           Scan every commit before it is made
+
+kv <command> --help shows all options of a command.
+Values may reference other secrets (\${HOST}:\${PORT}); they are resolved locally before use.
+Exit code 2 means a check found something, 1 that the command failed.
+
+${CONFIGURATION}`;
+
 async function main(argv: string[]): Promise<number> {
   const dash = argv.indexOf('--');
   const own = dash >= 0 ? argv.slice(0, dash) : argv;
   const child = dash >= 0 ? argv.slice(dash + 1) : [];
-  const { values: opts, positionals } = parseArgs({
-    args: own,
-    allowPositionals: true,
-    options: {
-      token: { type: 'string' },
-      url: { type: 'string' },
-      format: { type: 'string', short: 'f', default: 'dotenv' },
-      'no-override': { type: 'boolean', default: false },
-      'dry-run': { type: 'boolean', default: false },
-      out: { type: 'string' },
-      force: { type: 'boolean', default: false },
-      json: { type: 'boolean', default: false },
-      'fail-on': { type: 'string' },
-      help: { type: 'boolean', short: 'h' },
-      version: { type: 'boolean', short: 'v' },
-    },
-  });
-  const [cmd, ...rest] = positionals;
+  const { opts, positionals } = parse(own);
+  const [name, ...args] = positionals;
   if (opts.version) return out('3.0.0\n');
-  if (opts.help || !cmd) return out(HELP);
+  if (!name) return out(HELP);
+
+  const wanted = name === 'help' ? args[0] : name;
+  const command = COMMANDS.find((c) => c.name === wanted);
+  if (opts.help || name === 'help') return out(command ? `${command.help}\n${CONFIGURATION}` : HELP);
+  if (!command) throw new CliError(`Unknown command "${name}". Run kv --help.`);
+  const unsupported = STRICT.find((o) => opts[o] !== undefined && !command.supports?.includes(o));
+  if (unsupported) throw new CliError(`kv ${name} does not support --${unsupported}. Run kv ${name} --help.`);
 
   // Command-line arguments are readable by every local user (ps, /proc/<pid>/cmdline) and often end up in
   // shell history and CI logs, so a token passed with --token is effectively disclosed. Prefer env/file.
-  if (opts.token) {
-    process.stderr.write('kv: warning: --token is visible in the process list and shell history; use KEYVAULT_TOKEN or KEYVAULT_TOKEN_FILE\n');
-  }
-  const token = opts.token ?? process.env.KEYVAULT_TOKEN ?? readTokenFile(process.env.KEYVAULT_TOKEN_FILE);
-  const url = opts.url ?? process.env.KEYVAULT_URL ?? 'http://localhost:8080';
-  if (!token) throw new CliError('No token. Set KEYVAULT_TOKEN or KEYVAULT_TOKEN_FILE.');
-  const env = await fetchEnvironment(url, token);
-  const values = () => resolveAll(env.secrets);
+  if (opts.token) warn('warning: --token is visible in the process list and shell history; use KEYVAULT_TOKEN or KEYVAULT_TOKEN_FILE');
 
-  switch (cmd) {
-    case 'run': {
-      const command = child.length ? child : rest;
-      if (!command.length) throw new CliError('Usage: kv run -- <command> [args...]');
-      const override = !opts['no-override'];
-      if (opts['dry-run']) return out(dryRunText(command, values(), process.env, override));
-      return run(command, buildEnv(process.env, values(), override));
-    }
-    case 'list':
-      return out(formatNames(env.secrets));
-    case 'export': {
-      const text = format(values(), opts.format!);
-      if (!opts.out) return out(text);
-      writeSecretFile(opts.out, text, opts.force);
-      return 0;
-    }
-    case 'get': {
-      const name = rest[0];
-      if (!name) throw new CliError('Usage: kv get <NAME>');
-      const s = values().find((x) => x.name === name);
-      if (!s) throw new CliError(`${name} is not set in ${env.environmentName}`);
-      return out(s.value + (process.stdout.isTTY ? '\n' : ''));
-    }
-    case 'whoami':
-      return out(`project:     ${env.projectId}\nenvironment: ${env.environmentName} (${env.environmentId})\nsecrets:     ${env.secrets.length}\n`);
-    case 'doctor': {
-      const failOn = parseFailOn(opts['fail-on']);
-      const { score, findings } = analyzeHealth([{ slug: env.environmentSlug, name: env.environmentName, secrets: env.secrets }]);
-      if (opts.json) {
-        out(doctorJson(env.environmentName, score, findings));
-      } else {
-        const icon = { critical: 'x', warning: '!', info: '-' } as const;
-        let text = `${env.environmentName}: health ${score}/100, ${findings.length} finding(s)
-`;
-        for (const f of findings) text += `  [${icon[f.severity]}] ${f.secret}: ${f.message}
-      ${f.fix}
-`;
-        out(text);
-      }
-      return shouldFail(findings, failOn) ? 2 : 0;
-    }
-    default:
-      throw new CliError(`Unknown command "${cmd}". Run kv --help.`);
+  const load: Context['load'] = async (enforceLock = true) => {
+    const token = opts.token ?? process.env.KEYVAULT_TOKEN ?? readTokenFile(process.env.KEYVAULT_TOKEN_FILE);
+    if (!token) throw new CliError('No token. Set KEYVAULT_TOKEN or KEYVAULT_TOKEN_FILE.');
+    const env = await fetchEnvironment(opts.url ?? process.env.KEYVAULT_URL ?? 'http://localhost:8080', token);
+    if (enforceLock && (opts.locked || opts.frozen)) requireLock(env, opts);
+    return env;
+  };
+  return command.run({ opts, args, child, load });
+}
+
+function parse(args: string[]): { opts: Options; positionals: string[] } {
+  try {
+    const { values, positionals } = parseArgs({ args, allowPositionals: true, options: OPTIONS });
+    return { opts: values, positionals };
+  } catch (e) {
+    throw new CliError(`${(e as Error).message}\nRun kv --help.`);
   }
 }
 
@@ -121,29 +92,19 @@ function readTokenFile(path: string | undefined): string | undefined {
   }
 }
 
-function out(s: string): number {
-  process.stdout.write(s);
-  return 0;
-}
-
-function run(command: string[], env: NodeJS.ProcessEnv): Promise<number> {
-  return new Promise((resolve) => {
-    const proc = launch(command, env);
-    const forward = (sig: NodeJS.Signals) => proc.kill(sig);
-    process.on('SIGINT', forward);
-    process.on('SIGTERM', forward);
-    proc.on('error', (e) => {
-      process.stderr.write(`kv: could not start ${command[0]}: ${e.message}\n`);
-      resolve(127);
-    });
-    proc.on('exit', (code, signal) => resolve(code ?? (signal ? 128 : 1)));
-  });
-}
+/** process.exit() drops what a pipe has not taken yet, so wait for it first. */
+const flush = (stream: NodeJS.WriteStream) => new Promise<void>((resolve) => {
+  if (stream.destroyed || !stream.writableLength) resolve();
+  else stream.write('', () => resolve());
+});
 
 main(process.argv.slice(2)).then(
-  (code) => process.exit(code),
+  (code) => code,
   (e) => {
-    process.stderr.write(`kv: ${e instanceof CliError ? e.message : (e as Error).stack ?? e}\n`);
-    process.exit(1);
+    warn(e instanceof CliError ? e.message : String((e as Error).stack ?? e));
+    return e instanceof CliError ? e.exitCode : 1;
   },
-);
+).then(async (code) => {
+  await Promise.all([flush(process.stdout), flush(process.stderr)]);
+  process.exit(code);
+});
