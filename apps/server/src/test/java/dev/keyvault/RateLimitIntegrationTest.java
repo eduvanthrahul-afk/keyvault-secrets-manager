@@ -103,4 +103,26 @@ class RateLimitIntegrationTest {
         assertThat(send("/api/auth/login", Map.of("email", a.email(), "authKey", a.authKey()), "198.51.100.2", null)
                 .getResponse().getStatus()).isEqualTo(200);
     }
+
+    /** Opening guardian requests is limited per network, and recovery is no longer limited per account. */
+    @Test
+    void guardianRequestsAreLimitedPerNetworkNotPerAccount() throws Exception {
+        String email = "victim-" + UUID.randomUUID() + "@example.com";
+        int[] codes = new int[6];
+        for (int i = 0; i < 6; i++) codes[i] = askGuardians(email, "2001:db8:7:7::" + (i + 1));
+        assertThat(codes).containsExactly(200, 200, 200, 200, 200, 429);
+        assertThat(askGuardians(email, "198.51.100.77")).isEqualTo(200);
+
+        for (int i = 0; i < 8; i++) recover(email, "203.0.113." + (100 + i));
+        assertThat(recover(email, "198.51.100.77")).isEqualTo(401); // wrong key, but not locked out
+    }
+
+    int askGuardians(String email, String ip) throws Exception {
+        return send("/api/public/guardian-requests", Map.of("id", UUID.randomUUID(), "email", email, "publicKey", Codec.randomToken(1248)), ip, null)
+                .getResponse().getStatus();
+    }
+
+    int recover(String email, String ip) throws Exception {
+        return send("/api/auth/recover/start", Map.of("email", email, "recoveryVerifier", Codec.randomToken(32)), ip, null).getResponse().getStatus();
+    }
 }

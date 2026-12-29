@@ -136,6 +136,22 @@ export interface TripwireHit { ip: string | null; userAgent: string | null; firs
 
 export interface PasskeyView { id: string; credentialId: string; name: string; prfSalt: string; wrappedAccountKey: string; createdAt: string; lastUsedAt: string | null }
 
+export interface GuardianCandidate { userId: string; displayName: string; email: string; publicKey: string }
+export type GuardianState = 'INVITED' | 'READY' | 'LEFT' | 'DELETED';
+export interface GuardianView { index: number; userId: string | null; displayName: string | null; email: string | null; publicKey: string | null; state: GuardianState }
+export interface GuardianSetView {
+  id: string; threshold: number; total: number; usable: number; createdAt: string; ended: 'KEY_CHANGED' | 'RECOVERED' | null; guardians: GuardianView[];
+}
+export interface GuardianOverview {
+  set: GuardianSetView | null;
+  requests: { id: string; createdAt: string; expiresAt: string; ip: string | null; userAgent: string | null; approvals: number }[];
+}
+export interface HeldShareView {
+  setId: string; ownerId: string; ownerName: string; ownerEmail: string; index: number; threshold: number; total: number; sealedShare: string;
+  accepted: boolean; quiet: boolean; createdAt: string;
+  requests: { id: string; publicKey: string; createdAt: string; expiresAt: string; answered: boolean }[];
+}
+
 export interface UserLookup { id: string; email: string; displayName: string; publicKey: string }
 
 export interface RotationSnapshot {
@@ -179,6 +195,21 @@ export const api = {
     addPasskey: (body: unknown) => post<PasskeyView[]>('/api/account/passkeys', body),
     passkeyUsed: (id: string) => post<void>(`/api/account/passkeys/${id}/used`),
     removePasskey: (id: string) => del<void>(`/api/account/passkeys/${id}`),
+  },
+  guardians: {
+    overview: () => get<GuardianOverview>('/api/account/guardians'),
+    candidates: () => get<GuardianCandidate[]>('/api/account/guardians/candidates'),
+    setUp: (body: unknown) => post<GuardianOverview>('/api/account/guardians', body),
+    remove: (body: unknown) => post<void>('/api/account/guardians/remove', body),
+    cancelRequests: () => post<{ cancelled: number }>('/api/account/guardians/requests/cancel'),
+    held: () => get<HeldShareView[]>('/api/guardian/shares'),
+    accept: (setId: string) => post<void>(`/api/guardian/shares/${setId}/accept`),
+    withdraw: (setId: string) => post<void>(`/api/guardian/shares/${setId}/withdraw`),
+    decline: (setId: string) => post<void>(`/api/guardian/shares/${setId}/decline`),
+    approve: (requestId: string, sealedReply: string) => post<void>(`/api/guardian/requests/${requestId}/approve`, { sealedReply }),
+    ask: (id: string, email: string, publicKey: string) => post<{ secret: string; expiresAt: string }>('/api/public/guardian-requests', { id, email, publicKey }),
+    poll: (id: string, secret: string) =>
+      post<{ replies: string[]; closed: boolean; expiresAt: string }>(`/api/public/guardian-requests/${id}/poll`, { secret }),
   },
   projects: {
     list: () => get<ProjectSummary[]>('/api/projects'),

@@ -218,9 +218,7 @@ export async function changePassword(unlocked: UnlockedAccount, newPassword: str
 
 function createRecoveryWrap(accountKey: Uint8Array) {
   const raw = randomBytes(32);
-  const checksum = sha256(raw).subarray(0, 2);
-  const encoded = toBase32(new Uint8Array([...raw, ...checksum]));
-  const recoveryKey = 'KV1-' + (encoded.match(/.{1,5}/g) ?? []).join('-');
+  const recoveryKey = formatRecoveryKey(raw);
   const verifier = toB64u(deriveSubkey(raw, 'recovery-auth'));
   const recoveryKek = deriveSubkey(raw, 'recovery-kek');
   const protectedAccountKey = encrypt(recoveryKek, accountKey, AAD_ACCOUNT_KEY_RECOVERY);
@@ -228,15 +226,31 @@ function createRecoveryWrap(accountKey: Uint8Array) {
   return { recoveryKey, verifier, protectedAccountKey };
 }
 
-export function parseRecoveryKey(recoveryKey: string): { verifier: string; kek: Uint8Array } {
+/** 32 raw bytes to the printable form: KV1- plus base32 of the key and a 2-byte checksum. */
+export function formatRecoveryKey(raw: Uint8Array): string {
+  if (raw.length !== 32) throw new CryptoError('Recovery key has the wrong length');
+  const encoded = toBase32(new Uint8Array([...raw, ...sha256(raw).subarray(0, 2)]));
+  return 'KV1-' + (encoded.match(/.{1,5}/g) ?? []).join('-');
+}
+
+/** The 32 raw bytes behind a printed recovery key. The caller wipes them. */
+export function recoveryKeyBytes(recoveryKey: string): Uint8Array {
   const body = recoveryKey.trim().toUpperCase().replace(/^KV1-?/, '');
   const bytes = fromBase32(body);
   if (bytes.length !== 34) throw new CryptoError('Recovery key has the wrong length');
-  const raw = bytes.subarray(0, 32);
+  const raw = bytes.slice(0, 32);
   if (!equalBytes(sha256(raw).subarray(0, 2), bytes.subarray(32))) {
     throw new CryptoError('Recovery key checksum mismatch; check for typos');
   }
-  return { verifier: toB64u(deriveSubkey(raw, 'recovery-auth')), kek: deriveSubkey(raw, 'recovery-kek') };
+  wipe(bytes);
+  return raw;
+}
+
+export function parseRecoveryKey(recoveryKey: string): { verifier: string; kek: Uint8Array } {
+  const raw = recoveryKeyBytes(recoveryKey);
+  const out = { verifier: toB64u(deriveSubkey(raw, 'recovery-auth')), kek: deriveSubkey(raw, 'recovery-kek') };
+  wipe(raw);
+  return out;
 }
 
 /**

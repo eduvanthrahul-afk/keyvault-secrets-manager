@@ -33,6 +33,9 @@ public class RateLimiter {
         // Sudo-mode re-authentication, keyed by the signed-in user id (attackers can't drain it).
         REAUTH(8, Duration.ofMinutes(15)),
         RECOVERY(5, Duration.ofHours(1)),
+        // Guardian recovery, both without a session: opening a request (per network) and waiting for replies (per IP).
+        GUARDIAN_REQUEST(5, Duration.ofHours(1)),
+        GUARDIAN_POLL(300, Duration.ofMinutes(5)),
         // FIX #8: a legitimate admin invites a handful of people; 20 lookups an hour is plenty and makes
         // walking a list of emails to learn who has an account slow and visible in the audit log.
         LOOKUP(20, Duration.ofHours(1)),

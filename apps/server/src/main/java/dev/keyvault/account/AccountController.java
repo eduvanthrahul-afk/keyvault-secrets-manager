@@ -41,9 +41,11 @@ public class AccountController {
     private final AuthService auth;
     private final AuditService audit;
     private final JdbcClient db;
+    private final dev.keyvault.guardian.GuardianSets guardians;
 
     public AccountController(UserRepository users, SessionService sessions, TotpService totp, AuthService auth,
-                             AuditService audit, JdbcClient db) {
+                             AuditService audit, JdbcClient db, dev.keyvault.guardian.GuardianSets guardians) {
+        this.guardians = guardians;
         this.users = users;
         this.sessions = sessions;
         this.totp = totp;
@@ -233,6 +235,7 @@ public class AccountController {
                 .param(u.id()).update();
         // FIX #3: service_tokens.created_by has no foreign key, so tokens would outlive the account.
         db.sql("UPDATE service_tokens SET revoked_at = now() WHERE created_by = ? AND revoked_at IS NULL").param(u.id()).update();
+        guardians.accountDeleted(u.id(), u.email());
         audit.record(Event.of(actor(p), null, "account.deleted"));
         users.delete(u.id()); // cascades sessions, grants, memberships, sends
         return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, sessions.clearCookie().toString()).build();
