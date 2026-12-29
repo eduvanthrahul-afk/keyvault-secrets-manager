@@ -117,7 +117,7 @@ test('a decoy that repeats a real secret is refused', async ({ browser }) => {
   await page.getByLabel('Name').fill('REAL_PASSWORD');
   await page.locator('#secret-value').fill('the-actual-password-1');
   await page.getByRole('dialog').getByRole('button', { name: /Add|Save/ }).last().click();
-  await expect(page.getByText('REAL_PASSWORD')).toBeVisible();
+  await expect(page.getByText('REAL_PASSWORD', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Tripwires' }).click();
   await page.getByRole('button', { name: 'Create a tripwire' }).click();
   await page.getByLabel('Name', { exact: true }).fill('Oops');
