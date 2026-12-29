@@ -1,4 +1,4 @@
-import { openGuardianShare, type HeldShare } from '@keyvault/crypto';
+import { openGuardianShare, type HeldShare, type ShareRef } from '@keyvault/crypto';
 import { useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { api, type HeldShareView } from './api';
@@ -28,13 +28,26 @@ export function useHeldShares() {
   return { ...query, held };
 }
 
+// Checking a seal's signature takes a noticeable moment, and the list refreshes all the time. Keyed by the identity
+// object, so locking the vault drops everything.
+const opened = new WeakMap<object, Map<string, HeldShare | null>>();
+
+function openOnce(identity: Parameters<typeof openGuardianShare>[0], sealed: string, ref: ShareRef): HeldShare | null {
+  const cache = opened.get(identity) ?? new Map<string, HeldShare | null>();
+  opened.set(identity, cache);
+  const key = JSON.stringify([ref, sealed]);
+  let share = cache.get(key);
+  if (share === undefined) {
+    try { share = openGuardianShare(identity, sealed, ref); } catch { share = null; /* tampered with, or not for us */ }
+    cache.set(key, share);
+  }
+  return share;
+}
+
 export function openHeld(vault: ReturnType<typeof useVault>, view: HeldShareView): Held {
-  let share: HeldShare | null = null;
-  try {
-    share = openGuardianShare(vault.account!.identity, view.sealedShare, {
-      setId: view.setId, ownerId: view.ownerId, guardianId: vault.bundle!.user.id, index: view.index, threshold: view.threshold, total: view.total,
-    });
-  } catch { /* tampered with, or not for us */ }
+  const share = openOnce(vault.account!.identity, view.sealedShare, {
+    setId: view.setId, ownerId: view.ownerId, guardianId: vault.bundle!.user.id, index: view.index, threshold: view.threshold, total: view.total,
+  });
   return {
     view, share,
     owner: share ? vault.keyStatus({ userId: view.ownerId, publicKey: share.ownerPublicKey }) : 'unverified',
