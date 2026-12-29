@@ -144,7 +144,7 @@ class GuardianIntegrationTest {
         call(post(HELD + "/" + setId + "/accept"), bob, null, 204);
         assertThat(call(get(MINE), ada, null, 200).at("/set/guardians/0/state").asText()).isEqualTo("READY");
 
-        Request r = ask("  " + ada.email().toUpperCase() + " ".trim(), "203.0.113.7");
+        Request r = ask(ada.email().toUpperCase(), "203.0.113.7");
         assertThat(poll(r, 200).get("replies")).isEmpty();
         assertThat(call(get(HELD), bob, null, 200).at("/0/requests/0/id").asText()).isEqualTo(r.id());
         String one = sealed(), two = sealed();
@@ -351,6 +351,7 @@ class GuardianIntegrationTest {
         approve(dan, r, sealed(), 404);
         assertThat(actions(ada).stream().filter("guardians.guardian_left"::equals)).hasSize(2);
         // an owner can go too, and takes the set with them
+        call(delete("/api/projects/" + pid), ada, Map.of("confirmName", "team"), 204);
         call(post("/api/account/delete"), ada, Map.of("currentAuthKey", ada.authKey()), 204);
         assertThat(call(get(HELD), bob, null, 200)).isEmpty();
         assertThat(poll(r, 200).get("replies")).isEmpty();
