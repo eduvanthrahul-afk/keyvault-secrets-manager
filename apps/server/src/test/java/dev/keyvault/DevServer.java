@@ -12,6 +12,7 @@ import org.springframework.context.annotation.Bean;
 /**
  * Zero-setup local server: boots a real embedded PostgreSQL (data kept in apps/server/.data)
  * and the API on :8080. Run with:  ./mvnw spring-boot:test-run
+ * A second copy next to the first: PORT=8081 plus -Dspring-boot.run.jvmArguments=-Dkeyvault.dev.db-port=54331
  */
 public class DevServer {
     public static void main(String[] args) {
@@ -27,7 +28,7 @@ public class DevServer {
         EmbeddedPostgres embeddedPostgres() throws IOException {
             File dir = new File(".data/postgres");
             dir.mkdirs();
-            return EmbeddedPostgres.builder().setDataDirectory(dir).setCleanDataDirectory(false).setPort(54329).start();
+            return EmbeddedPostgres.builder().setDataDirectory(dir).setCleanDataDirectory(false).setPort(Integer.getInteger("keyvault.dev.db-port", 54329)).start();
         }
 
         /** Pooled like production (Hikari); an unpooled source would open a backend process per request. */

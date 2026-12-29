@@ -2,12 +2,12 @@
 // AEAD associated data, so the server cannot move a ciphertext from one slot to
 // another (for example swap a PROD secret into DEV) without decryption failing.
 
-import { xchacha20poly1305 } from '@noble/ciphers/chacha';
+import { xchacha20poly1305 } from '@noble/ciphers/chacha.js';
 import { x25519 } from '@noble/curves/ed25519.js';
-import { hkdf } from '@noble/hashes/hkdf';
-import { hmac } from '@noble/hashes/hmac';
-import { sha256 } from '@noble/hashes/sha2';
-import { randomBytes as nobleRandom } from '@noble/hashes/utils';
+import { hkdf } from '@noble/hashes/hkdf.js';
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { randomBytes as nobleRandom } from '@noble/hashes/utils.js';
 import { concat, CryptoError, fromB64u, toB64u, utf8 } from './encoding';
 
 export const KEY_BYTES = 32;

@@ -1,33 +1,38 @@
-# Weekly dependency updates, grouped so they arrive as a few reviewable PRs instead of dozens.
-# Every update PR runs the full CI suite (tests, e2e, image smoke test, CVE scan) before merge.
+# At most one pull request per ecosystem per month, with everything grouped into it.
+# Major upgrades are done by hand (they usually need code changes); security updates are a
+# separate Dependabot feature and still arrive immediately, whatever the schedule says.
 version: 2
 updates:
-  - package-ecosystem: github-actions
-    directory: /
-    schedule: { interval: weekly }
-    groups:
-      actions: { patterns: ["*"] }
-
   - package-ecosystem: npm
     directory: /
-    schedule: { interval: weekly }
-    open-pull-requests-limit: 5
-    groups:
-      npm-minor-patch:
-        update-types: [minor, patch]
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 1
+    groups: { npm: { patterns: ["*"] } }
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
 
   - package-ecosystem: maven
     directory: /apps/server
-    schedule: { interval: weekly }
-    open-pull-requests-limit: 5
-    groups:
-      maven-minor-patch:
-        update-types: [minor, patch]
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 1
+    groups: { maven: { patterns: ["*"] } }
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 1
+    groups: { actions: { patterns: ["*"] } }
 
   - package-ecosystem: docker
     directory: /
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 1
+    groups: { docker: { patterns: ["*"] } }
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
 
   - package-ecosystem: docker-compose
     directory: /deploy
-    schedule: { interval: weekly }
+    schedule: { interval: monthly }
+    open-pull-requests-limit: 1
+    groups: { compose: { patterns: ["*"] } }
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]

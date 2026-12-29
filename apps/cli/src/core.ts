@@ -55,7 +55,7 @@ export async function fetchEnvironment(baseUrl: string, token: string, fetchImpl
     throw new CliError('KEYVAULT_TOKEN is not a valid KeyVault access token (expected kvs_…)');
   }
   const res = await fetchImpl(new URL('/api/v1/service/secrets', url), {
-    headers: { Authorization: `KV-Service-Token ${parsed.tokenId}.${parsed.authSecret}`, 'User-Agent': 'keyvault-cli/2.0', Accept: 'application/json' },
+    headers: { Authorization: `KV-Service-Token ${parsed.tokenId}.${parsed.authSecret}`, 'User-Agent': 'keyvault-cli/3.0', Accept: 'application/json' },
   });
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;

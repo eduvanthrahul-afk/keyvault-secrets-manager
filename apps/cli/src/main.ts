@@ -52,7 +52,7 @@ async function main(argv: string[]): Promise<number> {
     },
   });
   const [cmd, ...rest] = positionals;
-  if (opts.version) return out('2.1.0\n');
+  if (opts.version) return out('3.0.0\n');
   if (opts.help || !cmd) return out(HELP);
 
   // Command-line arguments are readable by every local user (ps, /proc/<pid>/cmdline) and often end up in

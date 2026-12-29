@@ -7,13 +7,13 @@
   <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
-    <version>4.2.0</version>
+    <version>4.2.1</version>
     <relativePath/>
   </parent>
 
   <groupId>dev.keyvault</groupId>
   <artifactId>keyvault-server</artifactId>
-  <version>2.0.0</version>
+  <version>3.0.0</version>
   <name>KeyVault Server</name>
   <description>Zero-knowledge secrets manager API</description>
 

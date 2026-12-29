@@ -1,6 +1,6 @@
-# CI hardening and production readiness for 1–2k active users
+# Scaling and production readiness for 1–2k active users
 
-This document explains what changed in the `ci-and-scaling` branch, **why** each change was made, and the trade-offs behind it. It is written so I can walk an interviewer through the reasoning, not just the diff.
+This document explains what changed in the `ci-and-scaling` branch, **why** each change was made, and the trade-offs behind it. 
 
 > **Update (December 2026):** later dependency upgrades (PR #16) moved the stack to Spring Boot 4 and Postgres 18. The Postgres 16 backup image and the Tomcat 10.1 override described below were replaced: backups now use `postgres-backup-local:18`, and Spring Boot 4 manages Tomcat 11 itself.
 
@@ -40,7 +40,7 @@ The repo's k6 load test (`scripts/load/k6.js`) already drives **200 req/s** (150
 
 **Why 20 and not 200.** By Little's law, connections in use = throughput × time per query. At 200 req/s × ~5 ms ≈ 1 connection on average, so 20 gives a lot of headroom for bursts and slower queries. Going much higher hurts: Postgres runs one process per connection, and too many active connections cause contention, not speed. 20 is also well below Postgres's `max_connections=100`, which leaves room for the backup job and admin sessions.
 
-> **Interview point:** with virtual threads, the connection pool becomes your concurrency limit. Thread pools used to cap concurrency; now the bounded resources (DB connections, CPU-heavy work) must be capped explicitly.
+> **Note:** with virtual threads, the connection pool becomes your concurrency limit. Thread pools used to cap concurrency; now the bounded resources (DB connections, CPU-heavy work) must be capped explicitly.
 
 ### 2.2 Cap concurrent Argon2id hashes
 
@@ -69,7 +69,7 @@ The repo's k6 load test (`scripts/load/k6.js`) already drives **200 req/s** (150
 - Client-side Argon2id, then server-side Argon2id, so every guess is expensive.
 - The per-IP limit is now about stopping one host from spraying many accounts, not about guessing.
 
-> **Interview point:** pick the rate-limit key by what you're defending against. Key by IP for volume abuse, by account for credential guessing, and expect NAT to lump many users together.
+> **Note:** pick the rate-limit key by what you're defending against. Key by IP for volume abuse, by account for credential guessing, and expect NAT to lump many users together.
 
 ### 2.4 Automated, rotated database backups
 
@@ -149,7 +149,7 @@ Several of the Tomcat CVEs were authentication and authorisation bypasses. These
 
 For the 2 Spring MVC CVEs I **documented a risk acceptance instead of hiding them**. They affect `XsltView` and view-rendered Server-Sent Events, and KeyVault uses neither (its API returns JSON only; grep confirms no `XsltView` or `SseEmitter`). The fix is a major framework migration. `.trivyignore` lists them **with the reason and an expiry date** (`exp:2027-03-01`). After that date the scan fails again and forces a re-review, so the acceptance can't quietly become permanent.
 
-> **Interview point:** a vulnerability scanner gives you a list, not a decision. For each finding: upgrade if a fix exists. If it doesn't, check whether the vulnerable code path is reachable. If you accept the risk, write down why and give it an expiry. Never just lower the severity threshold until the check goes green.
+> **Note:** a vulnerability scanner gives you a list, not a decision. For each finding: upgrade if a fix exists. If it doesn't, check whether the vulnerable code path is reachable. If you accept the risk, write down why and give it an expiry. Never just lower the severity threshold until the check goes green.
 
 ### 3.4 Supply-chain hygiene
 
@@ -190,17 +190,3 @@ Runs every night (and on demand). It seeds a project with 60 encrypted secrets a
 3. Add an uptime check on `https://<domain>/actuator/health` (UptimeRobot or Better Stack) and point Grafana or Prometheus at `/actuator/prometheus` (set `KEYVAULT_METRICS_TOKEN`).
 4. Turn on branch protection for `main` on GitHub so these checks must pass before merging.
 5. After creating accounts, set `KEYVAULT_REGISTRATION_ENABLED=false` if the instance is private.
-
-## 6. Likely interview questions
-
-**"Why not Kubernetes?"** 2k users is about 50 req/s, and one 2 vCPU box handles 4× that in the load test. Kubernetes would add operations work (networking, storage for Postgres, upgrades) to solve a problem I don't have. I documented the exact steps to scale out (§2.6) so the decision can be revisited with data.
-
-**"Did the new checks find anything real?"** Yes. On its first run, Trivy found 12 CRITICAL CVEs in the image we were shipping, including Tomcat authentication bypasses. I upgraded everything that had a fix, and documented with an expiry date the two that only Spring Boot 4 fixes, after confirming their code paths aren't used.
-
-**"What was the most important change?"** Backups. Every other failure is downtime, which you recover from. Losing the database of a secrets manager is permanent.
-
-**"Why do virtual threads make the system *more* fragile here?"** They remove the implicit concurrency limit a thread pool gave you. Anything bounded, like DB connections or memory-hard hashing, then has to be limited explicitly, or a spike runs straight into it (pool exhaustion, OOM).
-
-**"How do you stop a malicious dependency or action?"** SHA-pinned actions, a dependency-review gate on PRs, Dependabot for timely patches, Trivy on the image, least-privilege `GITHUB_TOKEN` permissions, and releases that require the full suite to pass.
-
-**"How would you know it's getting slow?"** The nightly k6 thresholds, slow-query logging at 500 ms, and Prometheus latency histograms (`percentiles-histogram` is already enabled on `http.server.requests`).
