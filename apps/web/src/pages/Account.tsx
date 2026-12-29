@@ -104,7 +104,7 @@ export function Account() {
             <Identicon publicKey={pk} size={72} title="Your seal" />
             <div className="stack" style={{ '--gap': '6px' } as React.CSSProperties}>
               <span className="fingerprint" style={{ fontSize: 'var(--t-sm)' }}>{fingerprint(b64.decode(pk))}</span>
-              <span className="xs faint">X25519 public key · {pk.slice(0, 12)}…</span>
+              <span className="xs faint">Public key · {pk.slice(0, 12)}…</span>
             </div>
           </div>
         </section>

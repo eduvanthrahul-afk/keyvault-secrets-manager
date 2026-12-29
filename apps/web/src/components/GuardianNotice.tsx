@@ -23,7 +23,7 @@ function RecoveryAlarm() {
       <Icon name="alert" />
       <div className="grow">
         <b>Someone asked your guardians to recover this account.</b>
-        <p>{timeAgo(latest.createdAt)}{latest.ip && <> from {latest.ip}</>}. {helped > 0 && <>{helped} of the {data.set!.threshold} guardians needed already helped. </>}If this isn't you, stop it now and tell your guardians.</p>
+        <p>Asked {timeAgo(latest.createdAt)}{latest.ip && <> from {latest.ip}</>}. {helped > 0 && <>{helped} of the {data.set!.threshold} guardians needed already helped. </>}If this isn't you, stop it now and tell your guardians.</p>
       </div>
       <Button size="sm" variant="danger" className="solid" busy={stop.isPending} onClick={() => stop.mutate()}>This isn't me, stop it</Button>
     </div>
