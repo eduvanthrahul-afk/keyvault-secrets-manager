@@ -71,7 +71,7 @@ export function Landing() {
       <main>
         <section className="hero">
           <svg className="hero-rosette" viewBox="0 0 800 800" aria-hidden="true">
-            <defs><linearGradient id="iris" x1="0" y1="0" x2="1" y2="1"><stop offset="0.15" className="iris-a" /><stop offset="0.85" className="iris-b" /></linearGradient></defs>
+            <defs><linearGradient id="iris" x1="0" y1="0" x2="1" y2="1"><stop offset="0.12" className="iris-a" /><stop offset="0.5" className="iris-b" /><stop offset="0.88" className="iris-c" /></linearGradient></defs>
             {ROSETTE.map((d) => <path key={d.length} d={d} stroke="url(#iris)" />)}
           </svg>
           <div className="container">

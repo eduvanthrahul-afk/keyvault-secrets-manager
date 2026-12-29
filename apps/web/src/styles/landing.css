@@ -1,5 +1,7 @@
 /* The landing page. One bold element (the engraved note with the live demo); the rest stays quiet. */
-.landing { min-height: 100%; overflow-x: clip; }
+.landing { --foil-a: #0a6770; --foil-b: #4b5fae; --foil-c: #8a2a5b; --terminal: #0a2226; min-height: 100%; overflow-x: clip; }
+:root[data-theme='dark'] .landing { --foil-a: #5fe0d6; --foil-b: #7f8cff; --foil-c: #f093c4; --terminal: #0a151c; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme='light']) .landing { --foil-a: #5fe0d6; --foil-b: #7f8cff; --foil-c: #f093c4; --terminal: #0a151c; } }
 .landing h2 { font-family: var(--display); letter-spacing: -0.012em; }
 .container { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
 
@@ -13,15 +15,16 @@
 /* hero */
 .hero { position: relative; isolation: isolate; padding: 56px 0 0; }
 .hero-rosette { position: absolute; z-index: -1; width: 780px; height: 780px; top: -170px; left: calc(50% + 176px); fill: none; stroke-width: 0.8; stroke-linejoin: round; opacity: 0.6; }
-.iris-a { stop-color: var(--accent); }
-.iris-b { stop-color: var(--ink-2); }
+.iris-a { stop-color: var(--foil-a); }
+.iris-b { stop-color: var(--foil-b); }
+.iris-c { stop-color: var(--foil-c); }
 .hero-copy { max-width: 720px; }
 .hero h1 { font-size: clamp(36px, 4.6vw, 58px); line-height: 1.06; letter-spacing: -0.02em; text-wrap: balance; }
 .hero .lede { margin-top: 16px; max-width: 600px; font-size: 17px; line-height: 1.6; color: var(--text-2); }
 .cta { margin-top: 20px; display: flex; gap: 10px; flex-wrap: wrap; }
 
 /* the note */
-.note { margin-top: 40px; background: var(--surface); border: 1px solid var(--accent); border-radius: 3px; padding: 7px; box-shadow: var(--shadow-lg); }
+.note { margin-top: 40px; background: var(--surface); border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); border-radius: 3px; padding: 7px; box-shadow: var(--shadow-lg); }
 .band { display: block; }
 .band path { fill: none; stroke: var(--accent); stroke-width: 0.8; }
 .demo { padding: 20px 22px; }
@@ -62,12 +65,12 @@
 .block { padding-top: 104px; scroll-margin-top: 0; }
 .block > h2, .closing h2 { font-size: clamp(26px, 3vw, 36px); line-height: 1.12; text-wrap: balance; }
 .landing .terminal { margin: 0; white-space: pre-wrap; word-break: break-word; }
-.terminal { border-radius: var(--radius); background: #0a2226; color: #e3f0ee; font: 400 12.5px/1.75 var(--mono); padding: 14px 16px; }
+.terminal { border-radius: var(--radius); background: var(--terminal); border: 1px solid color-mix(in srgb, var(--foil-a) 16%, transparent); color: #e3f0ee; font: 400 12.5px/1.75 var(--mono); padding: 14px 16px; }
 .terminal .p { color: #8fb0b1; }
 
 .ledger { margin-top: 32px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 56px; }
 .ledger h3 { font-size: var(--fs-md); padding-bottom: 10px; border-bottom: 2px solid var(--accent); }
-.ledger > :last-child h3 { border-color: var(--ink-2); }
+.ledger > :last-child h3 { border-color: var(--foil-c); }
 .ledger ul { margin: 0; padding: 0; list-style: none; }
 .ledger li { padding: 11px 0; border-bottom: 1px solid var(--border); font-size: 15px; color: var(--text-2); max-width: 62ch; }
 .after { margin-top: 20px; color: var(--text-2); }

@@ -1,5 +1,5 @@
-// Theme preference (light / dark / system). A per-viewer convenience, so localStorage is fine;
-// every access is guarded because storage can be unavailable (private mode, blocked site data).
+// Theme preference (dark unless the person picks another). A per-viewer convenience, so localStorage is
+// fine; every access is guarded because storage can be unavailable (private mode, blocked site data).
 
 export type ThemePref = 'light' | 'dark' | 'system';
 const KEY = 'kv-theme';
@@ -7,9 +7,9 @@ const KEY = 'kv-theme';
 export function getThemePref(): ThemePref {
   try {
     const v = localStorage.getItem(KEY);
-    return v === 'light' || v === 'dark' ? v : 'system';
+    return v === 'light' || v === 'system' ? v : 'dark';
   } catch {
-    return 'system';
+    return 'dark';
   }
 }
 
@@ -18,8 +18,7 @@ export function applyTheme(pref: ThemePref): void {
   if (pref === 'system') root.removeAttribute('data-theme');
   else root.setAttribute('data-theme', pref);
   try {
-    if (pref === 'system') localStorage.removeItem(KEY);
-    else localStorage.setItem(KEY, pref);
+    localStorage.setItem(KEY, pref);
   } catch {
     /* ignore */
   }
