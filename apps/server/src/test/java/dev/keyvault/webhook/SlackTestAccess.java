@@ -9,4 +9,8 @@ public final class SlackTestAccess {
     public static boolean isSlackUrl(String url) { return SlackMessage.isSlackUrl(url); }
 
     public static boolean isInternal(java.net.InetAddress a) { return WebhookService.isInternal(a); }
+
+    public static java.util.Map<String, Object> render(tools.jackson.databind.JsonNode payload) {
+        return SlackMessage.render(payload, "Payments", null, "https://kv.example.com");
+    }
 }

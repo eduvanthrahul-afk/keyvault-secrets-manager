@@ -1,7 +1,7 @@
 // Thin typed client for the KeyVault API. Every request is same-origin, carries the
 // session cookie automatically, and sends the X-KV-Request header the server's CSRF guard requires.
 
-import type { KdfParams } from '@keyvault/crypto';
+import type { KdfParams, TripwirePayload } from '@keyvault/crypto';
 
 export class ApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
@@ -127,6 +127,13 @@ export interface DeliveryView {
   lastError: string | null; createdAt: string; deliveredAt: string | null; nextAttemptAt: string;
 }
 
+export interface TripwireView {
+  id: string; tokenId: string; name: string; placement: string; environmentName: string; secretCount: number;
+  createdBy: string | null; createdAt: string; hitCount: number; acknowledgedHits: number; firstHitAt: string | null;
+  lastHitAt: string | null; lastHitIp: string | null; acknowledgedAt: string | null; acknowledgedBy: string | null;
+}
+export interface TripwireHit { ip: string | null; userAgent: string | null; firstAt: string; lastAt: string; hits: number; overflow: boolean }
+
 export interface PasskeyView { id: string; credentialId: string; name: string; prfSalt: string; wrappedAccountKey: string; createdAt: string; lastUsedAt: string | null }
 
 export interface UserLookup { id: string; email: string; displayName: string; publicKey: string }
@@ -212,6 +219,14 @@ export const api = {
     ping: (projectId: string, id: string) => post<DeliveryView>(`/api/projects/${projectId}/webhooks/${id}/ping`),
     deliveries: (projectId: string, id: string) => get<DeliveryView[]>(`/api/projects/${projectId}/webhooks/${id}/deliveries`),
     redeliver: (projectId: string, deliveryId: string) => post<void>(`/api/projects/${projectId}/webhooks/deliveries/${deliveryId}/redeliver`),
+  },
+  tripwires: {
+    list: (projectId: string) => get<{ tripwires: TripwireView[]; alertWebhooks: number }>(`/api/projects/${projectId}/tripwires`),
+    create: (projectId: string, body: TripwirePayload & { name: string; placement: string; environmentName: string; environmentSlug: string }) =>
+      post<{ id: string }>(`/api/projects/${projectId}/tripwires`, body),
+    hits: (projectId: string, id: string) => get<TripwireHit[]>(`/api/projects/${projectId}/tripwires/${id}/hits`),
+    acknowledge: (projectId: string, id: string, hitCount: number) => post<void>(`/api/projects/${projectId}/tripwires/${id}/acknowledge`, { hitCount }),
+    remove: (projectId: string, id: string) => del<void>(`/api/projects/${projectId}/tripwires/${id}`),
   },
   users: {
     lookup: (email: string) => get<UserLookup>(`/api/users/lookup?email=${encodeURIComponent(email)}`),

@@ -57,7 +57,13 @@ public class WebhookService {
     private static final Logger log = LoggerFactory.getLogger(WebhookService.class);
     public static final List<String> EVENTS = List.of(
             "secret.created", "secret.updated", "secret.deleted", "secret.rolled_back",
-            "environment.key_rotated", "change_request.opened", "change_request.applied", "change_request.rejected");
+            "environment.key_rotated", "change_request.opened", "change_request.applied", "change_request.rejected",
+            "tripwire.triggered");
+    /**
+     * Events that must stay among admins. "*" does not include them, because an existing catch-all endpoint is
+     * often readable by the whole team. A webhook gets them only when an admin subscribes it by name.
+     */
+    static final List<String> ADMIN_ONLY = List.of("tripwire.triggered");
     private static final int MAX_ATTEMPTS = 8;
     private static final String AAD = "webhook-secret";
     public static final List<String> FORMATS = List.of("json", "slack");
@@ -227,14 +233,22 @@ public class WebhookService {
 
     // ----------------------------------------------------------------- outbox
 
+    /** Enabled webhooks subscribed to an admin-only event by name. */
+    public int countSubscribed(UUID projectId, String event) {
+        return db.sql("SELECT COUNT(*) FROM webhooks WHERE project_id = ? AND enabled AND (',' || events || ',') LIKE ?")
+                .params(projectId, "%," + event + ",%").query(Integer.class).single();
+    }
+
     /** Must be called inside the transaction that performs the change. */
     public void enqueue(UUID projectId, UUID environmentId, String event, Map<String, ?> data) {
+        boolean adminOnly = ADMIN_ONLY.contains(event);
+        // Admin-only events belong to no environment, so an environment filter must not silently drop them.
         List<UUID> targets = db.sql("""
                 SELECT id FROM webhooks WHERE project_id = ? AND enabled
-                  AND (environment_id IS NULL OR environment_id = ?)
-                  AND (events = '*' OR (',' || events || ',') LIKE ?)
+                  AND (? OR environment_id IS NULL OR environment_id = ?)
+                  AND ((NOT ? AND events = '*') OR (',' || events || ',') LIKE ?)
                 """)
-                .params(projectId, environmentId, "%," + event + ",%")
+                .params(projectId, adminOnly, environmentId, adminOnly, "%," + event + ",%")
                 .query(UUID.class).list();
         for (UUID w : targets) {
             Map<String, Object> payload = new LinkedHashMap<>();

@@ -119,6 +119,8 @@ const ACTION_TEXT: Record<string, string> = {
   'member.left': 'left the project', 'member.role_changed': 'changed a role', 'grant.set': 'granted environment access',
   'grant.revoked': 'revoked environment access', 'secret.created': 'created secrets', 'secret.updated': 'updated a secret',
   'secret.deleted': 'deleted a secret', 'secret.rolled_back': 'restored a previous version', 'secrets.read': 'read secrets',
+  'tripwire.created': 'planted a tripwire', 'tripwire.triggered': 'was used: someone has stolen credentials',
+  'tripwire.acknowledged': 'acknowledged a tripwire alert', 'tripwire.deleted': 'deleted a tripwire',
   'token.created': 'created an access token', 'token.revoked': 'revoked an access token',
   'account.created': 'created the account', 'auth.login': 'signed in', 'auth.login_failed': 'failed to sign in (wrong password)',
   'auth.mfa_failed': 'entered a wrong 2FA code', 'auth.logout': 'signed out', 'auth.session_revoked': 'revoked a session',
@@ -137,7 +139,7 @@ export function EventList({ events }: { events: AuditEvent[] }) {
     <div className="timeline">
       {events.map((e) => {
         const env = envName(e.targetType === 'environment' ? e.targetId : e.details.environment);
-        const danger = /failed|deleted|revoked|removed/.test(e.action);
+        const danger = /failed|deleted|revoked|removed|triggered/.test(e.action);
         return (
           <div className="event" key={e.seq}>
             <div className="when" title={formatDate(e.occurredAt)}>{timeAgo(e.occurredAt)}</div>

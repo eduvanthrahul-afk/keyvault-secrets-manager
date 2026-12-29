@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
-import { Link, Navigate, NavLink, Outlet, useLocation, useOutletContext, useParams } from 'react-router-dom';
+import { Suspense, useState } from 'react';
+import { Link, Navigate, NavLink, Outlet, useOutletContext, useParams } from 'react-router-dom';
 import { Identicon } from '../components/Identicon';
 import { KeyTrustGate } from '../components/KeyTrust';
-import { Button, Icon, Menu, Spinner } from '../components/ui';
+import { TripwireBanner } from '../components/TripwireBanner';
+import { Button, Icon, SkeletonRows, Spinner } from '../components/ui';
 import { api, atLeast, type ProjectDetail } from '../lib/api';
 import { useVault } from '../lib/vault';
 
@@ -31,7 +32,6 @@ export function ProjectLayout() {
   const p = q.data;
   const rotation = p.environments.filter((e) => e.rotationNeeded);
   const untrusted = p.environments.filter((e) => e.wrappedKey && vault.keyTrust(p.id, e) !== 'trusted');
-  const openCrs = p.environments.reduce((n, e) => n + e.openChangeRequests, 0);
   return (
     <div className="page">
       <div className="page-head">
@@ -43,6 +43,7 @@ export function ProjectLayout() {
           </div>
         </div>
       </div>
+      {atLeast(p.role, 'ADMIN') && <TripwireBanner projectId={p.id} />}
       {rotation.length > 0 && atLeast(p.role, 'ADMIN') && (
         <div className="notice warn row" role="status">
           <Icon name="alert" />
@@ -51,54 +52,14 @@ export function ProjectLayout() {
         </div>
       )}
       {atLeast(p.role, 'ADMIN') && <Onboarding project={p} />}
-      <ProjectTabs project={p} openCrs={openCrs} />
       {untrusted.length > 0
         ? <KeyTrustGate project={p} pending={untrusted} refetch={() => void q.refetch()} />
-        : <Outlet context={{ project: p, refetch: () => void q.refetch() } satisfies ProjectCtx} />}
+        : (
+          <Suspense fallback={<div className="panel"><SkeletonRows /></div>}>
+            <Outlet context={{ project: p, refetch: () => void q.refetch() } satisfies ProjectCtx} />
+          </Suspense>
+        )}
     </div>
-  );
-}
-
-type IconName = Parameters<typeof Icon>[0]['name'];
-interface TabDef { to: string; icon: IconName; label: string; badge?: number }
-
-/** The most-used sections stay visible; the rest live under "More" so the bar doesn't crowd. */
-function ProjectTabs({ project: p, openCrs }: { project: ProjectDetail; openCrs: number }) {
-  const { pathname } = useLocation();
-  const dev = atLeast(p.role, 'DEVELOPER');
-  const admin = atLeast(p.role, 'ADMIN');
-  const primary: TabDef[] = [
-    { to: 'secrets', icon: 'key', label: 'Secrets' },
-    { to: 'changes', icon: 'history', label: 'Changes', badge: openCrs },
-    { to: 'environments', icon: 'layers', label: 'Environments' },
-    { to: 'members', icon: 'users', label: 'Members' },
-    ...(dev ? [{ to: 'tokens', icon: 'terminal', label: 'Access tokens' } as TabDef] : []),
-  ];
-  const more: TabDef[] = [
-    { to: 'health', icon: 'shield', label: 'Health' },
-    { to: 'compare', icon: 'diff', label: 'Compare' },
-    ...(dev ? [{ to: 'activity', icon: 'activity', label: 'Activity' } as TabDef] : []),
-    ...(admin ? [{ to: 'webhooks', icon: 'send', label: 'Webhooks' } as TabDef, { to: 'settings', icon: 'settings', label: 'Settings' } as TabDef] : []),
-  ];
-  const section = pathname.split('/')[4] ?? '';
-  const current = more.find((t) => t.to === section);
-  return (
-    <nav className="tabs" aria-label="Project sections">
-      {primary.map((t) => (
-        <NavLink key={t.to} to={t.to} className={({ isActive }) => `tab ${isActive ? 'active' : ''}`}>
-          <Icon name={t.icon} /> {t.label}
-          {!!t.badge && <span className="badge accent" style={{ height: 18 }}>{t.badge}</span>}
-        </NavLink>
-      ))}
-      <Menu label={current ? `${current.label}, more sections` : 'More sections'} align="start" triggerClassName={`tab ${current ? 'active' : ''}`}
-        trigger={<>{current ? <><Icon name={current.icon} /> {current.label}</> : <><Icon name="more" /> More</>}<Icon name="chevronDown" size={14} className="caret" /></>}>
-        {() => more.map((t) => (
-          <NavLink key={t.to} to={t.to} role="menuitem" className={({ isActive }) => `menu-item ${isActive ? 'active' : ''}`}>
-            <Icon name={t.icon} /> {t.label}
-          </NavLink>
-        ))}
-      </Menu>
-    </nav>
   );
 }
 
