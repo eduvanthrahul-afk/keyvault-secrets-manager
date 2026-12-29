@@ -12,7 +12,7 @@ function RecoveryAlarm() {
   const qc = useQueryClient();
   const stop = useMutation({
     mutationFn: api.guardians.cancelRequests,
-    onSuccess: () => { toast('Request stopped. Your guardians no longer see it.'); qc.invalidateQueries({ queryKey: ['guardians'] }); },
+    onSuccess: () => { toast('Request stopped. Your guardians no longer see it.'); for (const k of ['guardians', 'activity']) qc.invalidateQueries({ queryKey: [k] }); },
     onError: (e) => toast(errorMessage(e), 'error'),
   });
   const latest = data?.requests[0];
