@@ -479,6 +479,8 @@ you rotate a key, your browser seals the new one to the attacker.
 **What we did.** Verified keys go into a keyring encrypted under your account key (`V6__keyring.sql`), so the
 server can store it but can't add to it. Grants and rotations check it first. A changed key is always
 refused, with no "accept anyway" button, because a KeyVault user's key never changes.
+Since 3.0 there is one exception: the upgrade to a post-quantum key. It keeps the old key as its first part, so it is
+recognised as an upgrade, and it still has to be verified again.
 
 **Tested by.** `keyring round-trips and cannot be forged` (crypto), `a member whose key changes after verification
 cannot be given access` (browser), and `confirmingOwnGrantAndKeyring` (API).

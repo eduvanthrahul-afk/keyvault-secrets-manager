@@ -65,6 +65,13 @@ Passwords, secrets, access tokens, passkeys and one-time links use only symmetri
 
 Limits: ML-KEM and X-Wing come from `@noble/post-quantum`, which its author has reviewed but which has had no independent audit; because X25519 stays in the braid, a flaw there cannot make sharing weaker than it was in v2. JavaScript cannot promise constant-time execution. The way the sender's key and the phrase are added has not been independently reviewed. Whoever can break X25519 while a team is using KeyVault could pose as a member, except where an offline phrase is required. TLS and sign-in are outside the braid: use a proxy with post-quantum TLS (the bundled Caddy supports it). Someone who leaves still knows the offline phrase, but not the rotated key it protects.
 
+## Guardians
+Guardians are an optional way back in. Your browser splits the recovery key with Shamir's scheme, so any `t` of `n` shares rebuild it and fewer reveal nothing. Each share is sealed to a guardian whose key you verified. Setting this up replaces the recovery key, and replacing the key again makes every share useless.
+
+To recover, your browser makes a one-time key and a 20-digit code. You read the code to each guardian, who types it in. Five digits are random and never reach the server; fourteen are an Argon2id hash over the request, your email, the one-time key and those five. A server that swaps in its own key has one chance in 10^14 of matching the code. Guardians send the code back inside the seal, so the server cannot invent replies either. Your browser then checks that the vault it gets belongs to the key your guardians hold shares for. Shares and replies are always sealed with X25519 and ML-KEM-768 together, so a recording made today does not open to a future quantum computer unless both are broken.
+
+Limits: `t` guardians acting together can recover your account, so choose people who would not. Two-step verification still applies when you sign in afterwards. An old database backup together with `t` old shares still opens your account key. The server can see who your guardians are. If one guardian works with a malicious server and has heard your code, they can show you an empty vault, but not your secrets.
+
 ## Passkey unlock (WebAuthn PRF)
 
 ```
@@ -127,6 +134,9 @@ Limits: the first lock trusts the server, and freshness is guaranteed back to th
 
 ## Leak scan and redaction
 `kv scan` decrypts the environment and searches for the values themselves, raw and in common encodings, in the working tree, the staged files or all of git history. It runs locally, prints names and positions but never a value, and lists the values it did not search for because they are too short or too common. `kv run --redact` applies the same matching to a command's output. It is a safety net against accidents, not a barrier against a program that wants to leak a secret.
+
+## Access map
+The map is drawn from the key grants and access tokens the server reports. A compromised server could leave someone out. It cannot show values that were copied, people who kept an old key, or who holds a token. Rotating a key and replacing the values at their source is what ends access.
 
 ## Offboarding and rotation
 

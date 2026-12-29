@@ -105,7 +105,7 @@ public class AccountController {
             @NotBlank @Pattern(regexp = Validation.KEY_32) String currentAuthKey,
             @NotBlank @Pattern(regexp = Validation.BRAIDED_PUBLIC_KEY) String publicKey,
             @NotBlank @Pattern(regexp = Validation.ENVELOPE) @Size(max = Validation.MAX_SMALL_CT) String protectedPrivateKey,
-            @NotNull @Size(max = 200) List<@Valid IdentityGrant> grants) {}
+            @NotNull @Size(max = 2_000) List<@Valid IdentityGrant> grants) {}
 
     /**
      * Replaces a pre-v3 X25519 identity with a braided one that keeps the same X25519 part, and the caller's own

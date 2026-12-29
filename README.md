@@ -26,6 +26,7 @@ KeyVault stores your team's API keys and environment variables **encrypted in th
 
 - **A server that can't rewind.** `kv lock` records keyed digests of your secrets in `keyvault.lock`. Commit it, and `kv run --locked` refuses to start if the server serves an older secret or leaves one out.
 - **Tripwires.** Leave a decoy access token in an old backup or a wiki page. Whoever tries it gets believable fake secrets, and you get an alert that says where it was planted.
+- **Guardians.** Lost your password and your recovery key? Pick a few teammates in advance, and any two of three can help you back in over the phone. No single guardian can open your vault, and neither can the server.
 - **A leak scanner that knows your secrets.** `kv scan --history` searches for the real values, also inside base64, hex, URL and JSON encoding. `kv hook install` checks every commit.
 - **Sharing that is ready for quantum computers.** Environment keys are sealed with X25519 *and* ML-KEM-768, combined by the published [X-Wing](https://datatracker.ietf.org/doc/html/draft-connolly-cfrg-xwing-kem-10) recipe. For your most sensitive environments, add a phrase that people pass on in person and the server never sees.
 - **An access map.** See who can open what, and what changes when someone leaves.
@@ -37,6 +38,8 @@ KeyVault stores your team's API keys and environment variables **encrypted in th
 | ![Secrets table](docs/media/secrets.png) | ![Health check](docs/media/health.png) |
 | **Compare environments: what's missing where** | **Command palette (⌘K / Ctrl+K)** |
 | ![Environment compare](docs/media/compare.png) | ![Command palette](docs/media/command-palette.png) |
+| **Access map: who can open what** | **Offboarding: what changes when someone leaves** |
+| ![Access map](docs/media/access-map.png) | ![Offboarding plan](docs/media/offboarding.png) |
 
 ## Features
 

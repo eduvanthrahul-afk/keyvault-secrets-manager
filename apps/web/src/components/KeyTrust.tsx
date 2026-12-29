@@ -31,7 +31,7 @@ export function KeyChanged({ name }: { name: string }) {
   return (
     <div className="notice danger" role="alert">
       <Icon name="alert" />
-      <span>{name}'s key is different from the one you verified earlier. KeyVault keys never change, so the server may be impersonating them. Contact them another way.</span>
+      <span>{name}'s key is different from the one you verified earlier. That should never happen, so the server may be impersonating them. Contact them another way.</span>
     </div>
   );
 }
