@@ -29,6 +29,16 @@ export interface SealShape { hue: number; outer: string; inner: string; core: st
 
 const MARKS = 16;
 
+function edgeMarks(h: Uint8Array): [number, number][] {
+  const marks: [number, number][] = [];
+  for (let i = 0; i < MARKS; i++) {
+    if (((h[8 + (i >> 3)]! >> (i & 7)) & 1) === 0) continue;
+    const t = (i / MARKS) * TAU - Math.PI / 2;
+    marks.push([50 + 45.5 * Math.cos(t), 50 + 45.5 * Math.sin(t)]);
+  }
+  return marks;
+}
+
 /**
  * The seal of a digest on a 100x100 field. What someone comparing two seals can count: 16 edge marks
  * (one bit each), 6 to 13 outer lobes, 3 to 10 inner petals, and one of 12 inks.
@@ -38,27 +48,23 @@ export function sealShape(h: Uint8Array): SealShape {
   const petals = 3 + (h[2]! % 8);
   const depth = 5 + (h[3]! % 4) * 1.5;
   const reach = 0.55 + (h[4]! % 4) * 0.12;
-  const marks: [number, number][] = [];
-  for (let i = 0; i < MARKS; i++) {
-    if (((h[8 + (i >> 3)]! >> (i & 7)) & 1) === 0) continue;
-    const t = (i / MARKS) * TAU - Math.PI / 2;
-    marks.push([50 + 45.5 * Math.cos(t), 50 + 45.5 * Math.sin(t)]);
-  }
   return {
     hue: (h[0]! % 12) * 30,
     outer: weave(50, 32, depth, outerLobes, 4, (h[5]! % 3) * 0.25),
     inner: weave(50, 17, 17 * reach, petals, 3, 0, 120),
     core: ring((t) => 6 + 2 * Math.cos(petals * t), 50, 60),
-    marks,
+    marks: edgeMarks(h),
   };
 }
 
 /** Too small for line work: the outer lobes as a solid blank with the petals cut out of it. */
-export function sealGlyph(h: Uint8Array): { hue: number; d: string } {
+export function sealGlyph(h: Uint8Array, withMarks: boolean): { hue: number; d: string; marks: [number, number][] } {
   const outerLobes = 6 + (h[1]! % 8);
   const petals = 3 + (h[2]! % 8);
+  const scale = withMarks ? 0.8 : 1;
   return {
     hue: (h[0]! % 12) * 30,
-    d: ring((t) => 43 + 5 * Math.cos(outerLobes * t), 50, outerLobes * 10) + ring((t) => 19 + 9 * Math.cos(petals * t), 50, petals * 12),
+    d: ring((t) => scale * (43 + 5 * Math.cos(outerLobes * t)), 50, outerLobes * 10) + ring((t) => scale * (19 + 9 * Math.cos(petals * t)), 50, petals * 12),
+    marks: withMarks ? edgeMarks(h) : [],
   };
 }

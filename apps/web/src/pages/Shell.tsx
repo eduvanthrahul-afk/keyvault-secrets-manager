@@ -82,7 +82,7 @@ function ProjectNav({ project, projects }: { project: ProjectRoute; projects: Pr
       <nav className="section-nav" aria-label="Project sections">
         {project.groups.map(([group, sections]) => (
           <div key={group} role="group" aria-label={group}>
-            <div className="nav-group" aria-hidden="true">{group}</div>
+            {group !== sections[0]!.label && <div className="nav-group" aria-hidden="true">{group}</div>}
             {sections.map((s) => (
               <NavLink key={s.to} to={`/app/p/${project.id}/${s.to}`} className={navClass}>
                 <Icon name={s.icon} /> {s.label}
