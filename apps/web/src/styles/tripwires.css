@@ -18,6 +18,7 @@
 .tw-ack { padding: 10px 16px; border-top: 1px solid var(--border); }
 
 .tw-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.notice:has(+ .tw-decoys) > svg { flex: none; }
 .tw-decoys { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
 .tw-decoy { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 30px; gap: 8px; align-items: center; }
 
