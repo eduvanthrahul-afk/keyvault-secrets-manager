@@ -127,6 +127,10 @@ const ACTION_TEXT: Record<string, string> = {
   'account.totp_enabled': 'turned on two-step verification', 'account.totp_disabled': 'turned off two-step verification',
   'auth.reauth_failed': 'failed a password confirmation', 'auth.recovery_failed': 'tried a wrong recovery key',
   'account.passkey_added': 'added a passkey', 'account.passkey_removed': 'removed a passkey', 'auth.passkey_unlock': 'unlocked with a passkey',
+  'guardians.set_up': 'set up guardians', 'guardians.removed': 'removed their guardians', 'guardians.accepted': 'agreed to be a guardian',
+  'guardians.guardian_left': 'can no longer act as a guardian', 'guardians.recovery_requested': 'asked the guardians to recover this account',
+  'guardians.recovery_approved': 'confirmed a recovery as guardian', 'guardians.recovery_declined': 'declined a recovery request',
+  'guardians.recovery_cancelled': 'stopped a recovery request', 'guardians.recovery_completed': 'got back in with help from guardians',
   'send.created': 'created a one-time link', 'send.opened': 'opened a one-time link',
 };
 

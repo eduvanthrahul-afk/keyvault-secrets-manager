@@ -45,6 +45,7 @@ public class AuthService {
     private final ServerCrypto serverCrypto;
     private final KeyVaultProperties props;
     private final dev.keyvault.common.KeyVaultMetrics metrics;
+    private final dev.keyvault.guardian.GuardianSets guardians;
     /**
      * Server-side Argon2id over the already-stretched authKey (OWASP: m=12 MiB, t=3, p=1), with a
      * cap on concurrent hashes so a login spike cannot exhaust memory or CPU.
@@ -62,8 +63,9 @@ public class AuthService {
 
     public AuthService(UserRepository users, SessionService sessions, TotpService totp, AuditService audit,
                        RateLimiter limiter, ServerCrypto serverCrypto, KeyVaultProperties props,
-                       dev.keyvault.common.KeyVaultMetrics metrics) {
+                       dev.keyvault.common.KeyVaultMetrics metrics, dev.keyvault.guardian.GuardianSets guardians) {
         this.metrics = metrics;
+        this.guardians = guardians;
         this.users = users;
         this.sessions = sessions;
         this.totp = totp;
@@ -176,7 +178,8 @@ public class AuthService {
     public RecoverStartResponse recoverStart(RecoverStartRequest req, ClientInfo client) {
         limiter.check(Policy.RECOVERY, client.ip());
         String email = normalizeEmail(req.email());
-        limiter.check(Policy.RECOVERY, email);
+        // Not limited per account: the verifier is 256 random bits, so guessing is hopeless, while a stranger could
+        // use up an account-wide budget and lock the owner out of recovery.
         UserRecord user = users.findByEmail(email).orElse(null);
         String presented = Codec.sha256B64u(Codec.fromB64u(req.recoveryVerifier()));
         if (user == null || !Codec.constantTimeEquals(presented, user.recoveryVerifierHash())) {
@@ -198,6 +201,7 @@ public class AuthService {
         UserRecord user = users.require(userId);
         users.updatePassword(userId, hasher.encode(req.authKey()), req.kdf().toKdf(), req.salt(), req.protectedAccountKey());
         users.updateRecovery(userId, Codec.sha256B64u(Codec.fromB64u(req.recoveryVerifier())), req.recoveryProtectedAccountKey());
+        guardians.recoveryKeyChanged(userId, user.email(), true);
         sessions.revokeAll(userId, null);
         audit.record(Event.of(Actor.user(userId, user.email()), null, "account.recovered"));
     }
@@ -228,6 +232,7 @@ public class AuthService {
     public void rotateRecovery(Principals.UserPrincipal p, RotateRecoveryRequest req) {
         UserRecord user = reauthenticate(p.userId(), req.currentAuthKey());
         users.updateRecovery(user.id(), Codec.sha256B64u(Codec.fromB64u(req.recoveryVerifier())), req.recoveryProtectedAccountKey());
+        guardians.recoveryKeyChanged(user.id(), user.email(), false);
         audit.record(Event.of(Actor.user(user.id(), user.email()), null, "account.recovery_key_rotated"));
     }
 }
