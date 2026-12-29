@@ -79,7 +79,7 @@ export function Members() {
       <div className="panel">
         {project.members.map((m) => (
           <div className="member" key={m.userId}>
-            <Identicon publicKey={m.publicKey} size={36} title={`Identicon of ${m.email}`} />
+            <Identicon publicKey={m.publicKey} size={36} title={`Seal of ${m.email}`} />
             <div style={{ minWidth: 0 }} className="stack" >
               <div>
                 <div className="row" style={{ '--gap': '8px' } as React.CSSProperties}>

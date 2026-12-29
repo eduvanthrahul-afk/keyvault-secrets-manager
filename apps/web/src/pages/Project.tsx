@@ -74,7 +74,7 @@ function Onboarding({ project }: { project: ProjectDetail }) {
   });
   const steps = [
     { done: project.environments.some((e) => e.secretCount > 0), label: 'Add your first secret', hint: 'Or paste a .env file', to: 'secrets' },
-    { done: project.members.length > 1, label: 'Invite a teammate', hint: 'Verify their identicon', to: 'members' },
+    { done: project.members.length > 1, label: 'Invite a teammate', hint: 'Verify their seal', to: 'members' },
     { done: project.environments.some((e) => e.tokenCount > 0), label: 'Connect CI', hint: 'Create an access token', to: 'tokens' },
     { done: project.environments.some((e) => e.protected), label: 'Protect production', hint: 'Require reviews', to: 'environments' },
   ];

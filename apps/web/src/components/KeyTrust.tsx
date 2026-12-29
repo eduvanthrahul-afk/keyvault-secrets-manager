@@ -14,12 +14,12 @@ export function VerifyIdentity({ name, detail, publicKey, checked, onChange }: {
   return (
     <div className="stack" style={{ '--gap': '10px' } as React.CSSProperties}>
       <div className="row" style={{ gap: 16, alignItems: 'flex-start' }}>
-        <Identicon publicKey={publicKey} size={56} title={`Identicon of ${name}`} />
+        <Identicon publicKey={publicKey} size={56} title={`Seal of ${name}`} />
         <div className="stack" style={{ '--gap': '6px' } as React.CSSProperties}>
           <b>{name}</b>
           {detail && <span className="small muted">{detail}</span>}
           <span className="fingerprint">{fp(publicKey)}</span>
-          <p className="xs faint" style={{ maxWidth: '48ch' }}>Ask {name} to open Account &amp; security and read you their fingerprint, or compare identicons on a call. A match proves the server didn't swap in its own key.</p>
+          <p className="xs faint" style={{ maxWidth: '48ch' }}>Ask {name} to open Account &amp; security and read you their fingerprint, or compare seals on a call. A match proves the server didn't swap in its own key.</p>
         </div>
       </div>
       <label className="check"><input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} /><span>I've confirmed this fingerprint with {name} through another channel.</span></label>

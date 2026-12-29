@@ -159,7 +159,7 @@ export function Shell() {
           <NavLink to="/app/send" className={navClass}><Icon name="send" /> One-time share</NavLink>
           <NavLink to="/app/account" className={navClass}><Icon name="user" /> Account &amp; security</NavLink>
           <div className="user-card">
-            <Identicon publicKey={vault.bundle?.publicKey} size={30} title="Your identicon" />
+            <Identicon publicKey={vault.bundle?.publicKey} size={30} title="Your seal" />
             <div className="grow">
               <div className="name">{vault.bundle?.user.displayName}</div>
               <div className="email">{vault.bundle?.user.email}</div>
