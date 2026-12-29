@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { ProjectSummary } from '../lib/api';
+import { sectionsFor } from '../lib/sections';
 import { applyTheme } from '../lib/theme';
 import { useVault } from '../lib/vault';
 import { Icon } from './ui';
@@ -28,13 +29,13 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     const go = (to: string) => () => { navigate(to); onClose(); };
     const projects = qc.getQueryData<ProjectSummary[]>(['projects']) ?? [];
     const list: Item[] = [
-      { id: 'projects', group: 'Navigate', label: 'All projects', icon: 'layers', run: go('/app') },
+      { id: 'projects', group: 'Navigate', label: 'All projects', icon: 'grid', run: go('/app') },
       { id: 'send', group: 'Navigate', label: 'One-time share', icon: 'send', run: go('/app/send') },
-      { id: 'account', group: 'Navigate', label: 'Account & security', icon: 'shield', run: go('/app/account') },
+      { id: 'account', group: 'Navigate', label: 'Account & security', icon: 'user', run: go('/app/account') },
     ];
     for (const p of projects) {
-      for (const [tab, label, icon] of [['secrets', 'Secrets', 'key'], ['changes', 'Changes', 'history'], ['health', 'Health', 'heart'], ['compare', 'Compare', 'diff'], ['members', 'Members', 'users'], ['tokens', 'Access tokens', 'terminal'], ['activity', 'Activity', 'activity']] as const) {
-        list.push({ id: `${p.id}-${tab}`, group: 'Projects', label: `${p.name} / ${label}`, icon, run: go(`/app/p/${p.id}/${tab}`) });
+      for (const [, sections] of sectionsFor(p.role)) {
+        for (const s of sections) list.push({ id: `${p.id}-${s.to}`, group: 'Projects', label: `${p.name} / ${s.label}`, icon: s.icon, run: go(`/app/p/${p.id}/${s.to}`) });
       }
     }
     list.push(
