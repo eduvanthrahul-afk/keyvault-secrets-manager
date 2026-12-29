@@ -1,51 +1,67 @@
+import { useEffect, useId, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { api } from '../lib/api';
-import { Logo } from '../components/Logo';
 import { Icon } from '../components/Icon';
-import { useEffect, useState } from 'react';
+import { LandingDemo } from '../components/LandingDemo';
+import { Logo } from '../components/Logo';
+import { Seal } from '../components/Seal';
+import { api } from '../lib/api';
+import { weave } from '../lib/guilloche';
+import '../styles/landing.css';
 
 const REPO = 'https://github.com/eduvanthrahul-afk/keyvault-secrets-manager';
+const SECURITY = `${REPO}/blob/main/docs/SECURITY.md`;
 
-const FEATURES: { icon: Parameters<typeof Icon>[0]['name']; title: string; body: string }[] = [
-  { icon: 'lock', title: 'End-to-end encrypted', body: 'Names, values and notes are encrypted in the browser or CLI with XChaCha20-Poly1305 before they reach the API.' },
-  { icon: 'layers', title: 'Per-environment keys', body: 'Development, staging and production each have their own key, sealed individually to every member who should read them.' },
-  { icon: 'rotate', title: 'Zero-knowledge rotation', body: 'Offboard someone and re-encrypt every secret and its full history client-side, in one atomic swap.' },
-  { icon: 'terminal', title: 'CI/CD access tokens', body: 'Read-only, environment-scoped, expiring tokens. kv run injects secrets into a process without writing a .env file.' },
-  { icon: 'heart', title: 'Secret health checks', body: 'Catch live keys in development, test keys in production and credentials shared across environments.' },
-  { icon: 'diff', title: 'Environment compare', body: 'See which variables are missing in production before the deploy fails, not after.' },
-  { icon: 'fingerprint', title: 'Passkey unlock', body: 'Unlock with Touch ID or Windows Hello. WebAuthn PRF derives the key inside your device.' },
-  { icon: 'history', title: 'Versions and rollback', body: 'Every change is versioned. Restore any previous value; concurrent edits are rejected instead of lost.' },
-  { icon: 'activity', title: 'Tamper-evident audit log', body: 'Every read and change is hash-chained. Verify the whole history in one click.' },
-];
+const ROSETTE = [weave(400, 352, 40, 28, 8, 0.2, 840), weave(400, 262, 52, 18, 12, 0, 540), weave(400, 158, 54, 12, 12, 0.35, 480), weave(400, 66, 34, 8, 10, 0, 240)];
 
 const PRIMITIVES = [
-  ['Password stretching', 'Argon2id', '64 MiB, t=3, in a Web Worker; client refuses weak server-supplied parameters'],
-  ['Key derivation', 'HKDF-SHA256', 'separate branches for login and encryption'],
-  ['Encryption', 'XChaCha20-Poly1305', 'random 192-bit nonces, AAD binds every value to its project, environment and field'],
-  ['Sharing', 'X25519 sealed boxes', 'environment keys sealed to each member; identicons and fingerprints for verification'],
-  ['Unlock', 'WebAuthn PRF', 'passkey-derived key wraps the account key'],
-  ['Sessions', 'Opaque, server-side', '__Host- cookie, SameSite=Strict, 30 min idle, revocable'],
+  ['Master password', 'Argon2id', '64 MiB, 3 passes, in your browser. The client refuses weaker settings from the server.'],
+  ['Secrets', 'XChaCha20-Poly1305', 'Bound to the project, environment, secret, field and version they were written for.'],
+  ['Sharing', 'X25519 and ML-KEM-768', 'Combined with X-Wing, a published recipe. Reading a recorded share means breaking both. You can add a phrase that you pass on in person.'],
+  ['Unique names', 'HMAC-SHA256', 'The server can refuse a duplicate name without knowing the name.'],
+  ['Audit log', 'SHA-256 chain', 'Editing or removing an entry breaks every entry after it.'],
+  ['Passkeys', 'WebAuthn PRF', 'The unlock key is derived inside your device.'],
 ];
+
+/** A strip of woven line work, as along the edge of a certificate. */
+function Band() {
+  const id = useId();
+  const wave = (phase: number) => {
+    let d = '';
+    for (let x = 0; x <= 48; x += 2) d += `${x ? 'L' : 'M'}${x} ${(7 + 5.5 * Math.sin(((x / 48) * 2 + phase) * Math.PI)).toFixed(2)}`;
+    return d;
+  };
+  return (
+    <svg className="band" width="100%" height="14" aria-hidden="true">
+      <defs><pattern id={id} width="48" height="14" patternUnits="userSpaceOnUse">{[0, 0.33, 0.67, 1, 1.33, 1.67].map((p) => <path key={p} d={wave(p)} />)}</pattern></defs>
+      <rect width="100%" height="14" fill={`url(#${id})`} />
+    </svg>
+  );
+}
+
+// Three fixed digests, only to draw the guardians figure.
+const GUARDIANS = [[4, 3, 2, 1, 2, 1, 0, 0, 181, 109], [8, 6, 5, 2, 1, 0, 0, 0, 214, 91], [1, 1, 3, 0, 3, 2, 0, 0, 87, 236]].map((b) => Uint8Array.from(b));
 
 export function Landing() {
   const [signedIn, setSignedIn] = useState(false);
   useEffect(() => { void api.auth.session().then(() => setSignedIn(true), () => {}); }, []);
+  const start = <Link className="btn primary lg" to={signedIn ? '/app' : '/register'}>{signedIn ? 'Open your vault' : 'Create a vault'}</Link>;
+
   return (
     <div className="landing">
       <header className="site-nav">
         <div className="inner">
           <Link to="/" className="brand" style={{ padding: 0 }}><Logo /> KeyVault</Link>
           <nav className="links" aria-label="Sections">
-            <a href="#features">Features</a>
-            <a href="#security">Security</a>
-            <a href="#cli">CLI</a>
+            <a href="#limits">What the server sees</a>
+            <a href="#defences">Defences</a>
+            <a href="#cli">Command line</a>
             <a href={REPO} rel="noreferrer">GitHub</a>
           </nav>
           <div className="right">
-            {signedIn ? <Link className="btn primary" to="/app">Open dashboard</Link> : (
+            {signedIn ? <Link className="btn primary" to="/app">Open your vault</Link> : (
               <>
                 <Link className="btn ghost" to="/login">Sign in</Link>
-                <Link className="btn primary" to="/register">Get started</Link>
+                <Link className="btn primary" to="/register">Create a vault</Link>
               </>
             )}
           </div>
@@ -53,135 +69,131 @@ export function Landing() {
       </header>
 
       <main>
-        <section className="container hero">
-          <span className="pill"><span className="dot" style={{ color: 'var(--success)' }} /> Open source · Self-hostable · Zero-knowledge</span>
-          <h1>Secrets management your server can't read.</h1>
-          <p className="lede">
-            KeyVault stores your team's API keys and environment variables encrypted on the client. Share them per environment,
-            inject them into CI, and audit every read, without trusting the database.
-          </p>
-          <div className="cta">
-            <Link className="btn primary lg" to={signedIn ? '/app' : '/register'}>{signedIn ? 'Open dashboard' : 'Create a free vault'}</Link>
-            <a className="btn lg" href={REPO} rel="noreferrer"><Icon name="github" /> View source</a>
-          </div>
-
-          <div className="mock" aria-hidden="true">
-            <div className="mock-window">
-              <div className="mock-bar"><i /><i /><i /><span className="url">keyvault.dev/app/p/payments-api/secrets</span></div>
-              <div className="mock-body">
-                <div className="mock-side">
-                  <div className="item"><Icon name="layers" size={14} /> All projects</div>
-                  <div className="item on"><Icon name="key" size={14} /> payments-api</div>
-                  <div className="item"><Icon name="key" size={14} /> web-dashboard</div>
-                  <div className="item"><Icon name="key" size={14} /> ingest-worker</div>
-                </div>
-                <div className="mock-main">
-                  <div className="row spread" style={{ marginBottom: 14 }}>
-                    <span className="title">payments-api</span>
-                    <span className="btn sm primary">Add secret</span>
-                  </div>
-                  <div className="env-switch" style={{ marginBottom: 14 }}>
-                    <a data-env="development">Development</a><a data-env="staging">Staging</a><a data-env="production" className="active">Production</a>
-                  </div>
-                  <div className="panel">
-                    <table className="table">
-                      <thead><tr><th>Name</th><th>Value</th><th>Updated</th></tr></thead>
-                      <tbody>
-                        <tr><td className="secret-name">DATABASE_URL</td><td><span className="secret-value revealed" style={{ display: 'inline-block' }}>postgres://app@db.internal:5432/billing</span></td><td className="faint">2h ago</td></tr>
-                        <tr><td className="secret-name">STRIPE_SECRET_KEY</td><td className="mask">••••••••••••</td><td className="faint">3d ago</td></tr>
-                        <tr><td className="secret-name">SENTRY_DSN</td><td className="mask">••••••••••••</td><td className="faint">1w ago</td></tr>
-                        <tr><td className="secret-name">REDIS_URL</td><td className="mask">••••••••••••</td><td className="faint">1w ago</td></tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </div>
+        <section className="hero">
+          <svg className="hero-rosette" viewBox="0 0 800 800" aria-hidden="true">
+            <defs><linearGradient id="iris" x1="0" y1="0" x2="1" y2="1"><stop offset="0.12" className="iris-a" /><stop offset="0.5" className="iris-b" /><stop offset="0.88" className="iris-c" /></linearGradient></defs>
+            {ROSETTE.map((d) => <path key={d.length} d={d} stroke="url(#iris)" />)}
+          </svg>
+          <div className="container">
+            <div className="hero-copy">
+              <h1>A secrets manager its own server can't read</h1>
+              <p className="lede">
+                KeyVault encrypts your team's API keys and environment variables before they leave the browser or the
+                command line. The server stores and shares them without holding a key that opens them.
+              </p>
+              <div className="cta">{start}<a className="btn lg" href={SECURITY} rel="noreferrer">Read the security model</a></div>
             </div>
-            <div className="terminal">
-              <div><span className="p">$</span> kv run -- npm start</div>
-              <div className="dim">✓ fetched 4 secrets for payments-api / production</div>
-              <div className="dim">✓ decrypted locally, nothing written to disk</div>
-              <div><span className="ok">▲</span> server listening on :3000</div>
+            <div className="note"><Band /><LandingDemo /><Band /></div>
+          </div>
+        </section>
+
+        <section className="container block" id="limits">
+          <h2>What the server can and can't see</h2>
+          <div className="ledger">
+            <div>
+              <h3>It can't</h3>
+              <ul>
+                <li>Read secret names, values or notes</li>
+                <li>Open an environment key, even with a full copy of the database</li>
+                <li>Learn your master password, or reset it</li>
+                <li>Move a secret between environments or relabel its version</li>
+              </ul>
+            </div>
+            <div>
+              <h3>It can</h3>
+              <ul>
+                <li>See project and environment names, member emails and roles</li>
+                <li>See when secrets are read or changed, and roughly how long they are</li>
+                <li>Delete data or refuse to answer</li>
+                <li>Send you altered web code. Every browser app has this limit; the command line tool doesn't load code from the server</li>
+              </ul>
+            </div>
+          </div>
+          <p className="after">The <a href={SECURITY} rel="noreferrer">security document</a> covers the key hierarchy, the attacks we test against and the known limits.</p>
+        </section>
+
+        <section className="container block" id="defences">
+          <h2>For the days things go wrong</h2>
+          <div className="defences">
+            <article>
+              <h3>Someone finds a token</h3>
+              <div>
+                <p><b>Tripwires</b> are decoy access tokens. Leave one in an old CI config or a wiki page. Whoever uses it gets
+                  believable fake secrets, and the project shows an alarm. A webhook can carry it to your chat.</p>
+              </div>
+              <pre className="terminal" aria-label="Example"><span className="p"># in a forgotten .env.backup</span>{'\n'}KEYVAULT_TOKEN=kvs_…</pre>
+            </article>
+            <article>
+              <h3>A teammate is locked out</h3>
+              <div>
+                <p><b>Guardians</b> are teammates who can help you back in, for example any two of three. Each holds one sealed
+                  share. One share alone reveals nothing, and the server can't open any of them.</p>
+              </div>
+              <div className="shares" role="img" aria-label="Three guardian seals, two of them enough to recover">
+                {GUARDIANS.map((g, i) => <span key={i} className={i < 2 ? 'on' : ''}><Seal digest={g} size={64} /></span>)}
+              </div>
+            </article>
+            <article>
+              <h3>The server lies</h3>
+              <div>
+                <p><b>The lockfile</b> is a small file you commit to git. It remembers every secret's version, so the command line
+                  tool stops when a server serves an old secret or leaves one out. It contains no names or values.</p>
+              </div>
+              <pre className="terminal" aria-label="Commands"><span className="p">$</span> kv lock{'\n'}<span className="p">$</span> git add keyvault.lock{'\n'}<span className="p">$</span> kv run --locked -- npm start</pre>
+            </article>
+            <article>
+              <h3>A secret ends up in the code</h3>
+              <div>
+                <p><b>Leak scanning</b> searches your files for the exact values in your vault, not for text that looks like a key.
+                  The comparison happens on your machine.</p>
+              </div>
+              <pre className="terminal" aria-label="Command"><span className="p">$</span> kv scan</pre>
+            </article>
+          </div>
+        </section>
+
+        <section className="container block" id="cli">
+          <h2>In your pipeline without a .env file</h2>
+          <div className="cli">
+            <div>
+              <p>Create an access token for one environment, store it as a CI secret, and put <code>kv run</code> in front of
+                your command. Secrets are decrypted in memory and passed to that process only.</p>
+              <p className="muted">Tokens are read-only and can expire. The server keeps a hash to recognise a token, and can't use it to decrypt.</p>
+            </div>
+            <div className="stack">
+              <pre className="terminal" aria-label="Command"><span className="p">$</span> kv run -- npm start</pre>
+              <pre className="terminal" aria-label="GitHub Actions step"><span className="p"># .github/workflows/deploy.yml</span>{'\n'}- run: kv run -- npm run migrate{'\n'}  env:{'\n'}    KEYVAULT_TOKEN: {'${{ secrets.KEYVAULT_TOKEN }}'}{'\n'}    KEYVAULT_URL: https://keyvault.example.com</pre>
             </div>
           </div>
         </section>
 
-        <section className="container section-block" id="features">
-          <div className="eyebrow-free">
-            <h2>Everything a team needs to stop pasting secrets into Slack.</h2>
-            <p>Built for the way developers actually work: environments, CI pipelines, people joining and leaving.</p>
-          </div>
-          <div className="features">
-            {FEATURES.map((f) => (
-              <div className="feature" key={f.title}>
-                <span className="ico"><Icon name={f.icon} /></span>
-                <h3>{f.title}</h3>
-                <p>{f.body}</p>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        <section className="container section-block" id="security">
-          <div className="eyebrow-free">
-            <h2>What you see, and what the server stores.</h2>
-            <p>A full database dump yields ciphertext, wrapped keys and one-way verifiers. Nothing in it decrypts a secret.</p>
-          </div>
-          <div className="split">
-            <div className="panel">
-              <div className="panel-head"><h3>In your browser</h3><span className="badge ok">decrypted</span></div>
-              <pre><span className="k">STRIPE_SECRET_KEY</span>=sk_live_51HxYz9Qm…{'\n'}<span className="k">DATABASE_URL</span>=postgres://app@db.internal/billing{'\n'}<span className="c"># changed by ada@acme.dev, 2h ago (v4)</span></pre>
-            </div>
-            <div className="panel">
-              <div className="panel-head"><h3>In PostgreSQL</h3><span className="badge">ciphertext</span></div>
-              <pre><span className="k">name_ciphertext</span>  kv1.mT9xQ2v8lJ0cRk…{'\n'}<span className="k">value_ciphertext</span> kv1.Hc4pRZt1yQwe0b…{'\n'}<span className="k">name_index</span>       7Kq1vN0ZP8e3sA…{'\n'}<span className="k">wrapped_key</span>      kv1s.Yd02MvqAp1…</pre>
-            </div>
-          </div>
-          <div className="panel table-wrap" style={{ marginTop: 16 }}>
-            <table className="table">
-              <thead><tr><th>Layer</th><th>Primitive</th><th>Details</th></tr></thead>
-              <tbody>{PRIMITIVES.map(([a, b, c]) => <tr key={a}><td>{a}</td><td><code>{b}</code></td><td className="muted">{c}</td></tr>)}</tbody>
+        <section className="container block">
+          <h2>What it is built from</h2>
+          <div className="table-wrap">
+            <table className="table primitives">
+              <thead><tr><th>For</th><th>Uses</th><th>How</th></tr></thead>
+              <tbody>{PRIMITIVES.map(([a, b, c]) => <tr key={a}><td>{a}</td><td className="nowrap">{b}</td><td className="muted">{c}</td></tr>)}</tbody>
             </table>
           </div>
+          <p className="after">The algorithms and X-Wing are published. The way KeyVault puts them together has not been independently audited.</p>
         </section>
 
-        <section className="container section-block" id="cli">
-          <div className="eyebrow-free">
-            <h2>From dashboard to deploy in three steps.</h2>
-            <p>The CLI uses the same crypto package as the web app. The server only ever sees ciphertext.</p>
+        <section className="container closing">
+          <div>
+            <h2>Run it yourself</h2>
+            <p>KeyVault is open source under the MIT licence. It runs as one container next to PostgreSQL.</p>
           </div>
-          <ol className="steps">
-            <li><span className="n">01</span><h3>Create an access token</h3><p>Scoped to one environment, read-only, with an expiry. The token carries its own decryption key.</p></li>
-            <li><span className="n">02</span><h3>Store it as a CI secret</h3><p>Set <code>KEYVAULT_TOKEN</code> in GitHub Actions, GitLab or your container runtime.</p></li>
-            <li><span className="n">03</span><h3>Run your app</h3><p><code>kv run -- npm start</code> decrypts in memory and injects the variables into the process.</p></li>
-          </ol>
-          <div className="terminal" style={{ marginTop: 24 }}>
-            <div className="p"># .github/workflows/deploy.yml</div>
-            <div>- run: npx kv run -- npm run migrate</div>
-            <div>  env:</div>
-            <div>    KEYVAULT_TOKEN: ${'{{'} secrets.KEYVAULT_TOKEN {'}}'}</div>
-            <div>    KEYVAULT_URL: https://keyvault.example.com</div>
-          </div>
-
-          <div className="cta-band">
-            <div>
-              <h2>Stop trusting your database with plaintext.</h2>
-              <p>Free and open source. Self-host it or use it here.</p>
-            </div>
-            <div className="row">
-              <Link className="btn primary lg" to={signedIn ? '/app' : '/register'}>{signedIn ? 'Open dashboard' : 'Get started'}</Link>
-              <a className="btn lg" href={REPO} rel="noreferrer">Read the security model</a>
-            </div>
-          </div>
+          <div className="cta">{start}<a className="btn lg" href={REPO} rel="noreferrer"><Icon name="github" /> View source</a></div>
         </section>
       </main>
 
       <footer className="footer">
         <div className="inner">
-          <span>KeyVault · MIT licensed</span>
+          <span>KeyVault, MIT licence</span>
           <span className="row" style={{ gap: 16 }}>
             <Link to="/login">Sign in</Link>
             <Link to="/recover">Recover an account</Link>
+            <a href={SECURITY} rel="noreferrer">Security</a>
             <a href={REPO} rel="noreferrer">GitHub</a>
           </span>
         </div>
