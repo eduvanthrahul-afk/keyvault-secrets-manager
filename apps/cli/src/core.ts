@@ -3,11 +3,14 @@ import { writeFileSync } from 'node:fs';
 import {
   analyzeHealth,
   decryptSecret,
+  deriveLockKey,
+  isVersionBound,
   parseServiceToken,
   resolveReferences,
   toDotenv,
   unwrapServiceTokenEnvKey,
   wipe,
+  type LockableSecret,
   type SecretPlaintext,
 } from '@keyvault/crypto';
 
@@ -16,7 +19,11 @@ export interface FetchedEnvironment {
   environmentId: string;
   environmentName: string;
   environmentSlug: string;
-  secrets: SecretPlaintext[];
+  /** As claimed by the server. */
+  keyVersion: number;
+  /** MAC-only key for keyvault.lock; it cannot decrypt anything. */
+  lockKey: Uint8Array;
+  secrets: (SecretPlaintext & LockableSecret)[];
 }
 
 interface ServiceResponse {
@@ -30,7 +37,11 @@ interface ServiceResponse {
   secrets: { id: string; version: number; nameCiphertext: string; valueCiphertext: string; commentCiphertext: string | null }[];
 }
 
-export class CliError extends Error {}
+export class CliError extends Error {
+  constructor(message: string, readonly exitCode = 1) {
+    super(message);
+  }
+}
 
 export function assertSafeUrl(url: string): URL {
   let u: URL;
@@ -56,6 +67,8 @@ export async function fetchEnvironment(baseUrl: string, token: string, fetchImpl
   }
   const res = await fetchImpl(new URL('/api/v1/service/secrets', url), {
     headers: { Authorization: `KV-Service-Token ${parsed.tokenId}.${parsed.authSecret}`, 'User-Agent': 'keyvault-cli/3.0', Accept: 'application/json' },
+  }).catch((e: Error) => {
+    throw new CliError(`Could not reach ${url.origin}: ${(e.cause as Error | undefined)?.message || e.message}`);
   });
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
@@ -71,9 +84,20 @@ export async function fetchEnvironment(baseUrl: string, token: string, fetchImpl
   const ref = { projectId: body.projectId, environmentId: body.environmentId };
   const envKey = unwrapServiceTokenEnvKey(parsed.wrapKey, body.wrappedEnvKey, ref, parsed.tokenId);
   try {
-    const secrets = body.secrets.map((s) => decryptSecret(envKey, ref, s.id, s));
+    const secrets = body.secrets.map((s) => ({ ...decryptSecret(envKey, ref, s.id, s), id: s.id, version: s.version, versionBound: isVersionBound(s) }));
+    // The server enforces unique names. Two of the same can only be a replayed secret (say, a deleted one with
+    // the same name) trying to override the current value, because the last one wins in the environment.
+    const names = new Set<string>();
+    for (const s of secrets) {
+      if (names.has(s.name)) throw new CliError(`Server sent ${s.name} twice. Refusing to guess which one is current.`);
+      names.add(s.name);
+    }
+    if (![body.keyVersion, ...secrets.map((s) => s.version)].every((v) => Number.isSafeInteger(v) && v >= 1)) {
+      throw new CliError('Server sent an invalid version number');
+    }
     return { projectId: body.projectId, environmentId: body.environmentId, environmentName: body.environmentName,
-      environmentSlug: body.environmentSlug ?? body.environmentName.toLowerCase(), secrets };
+      environmentSlug: body.environmentSlug ?? body.environmentName.toLowerCase(),
+      keyVersion: body.keyVersion, lockKey: deriveLockKey(envKey), secrets };
   } finally {
     wipe(envKey, parsed.wrapKey);
   }
@@ -163,3 +187,8 @@ export function shouldFail(findings: ReadonlyArray<{ severity: string }>, failOn
 
 export type HealthReport = ReturnType<typeof analyzeHealth>;
 
+
+/** Server-supplied text (environment names, file names) must not be able to send escape sequences to the terminal. */
+export function printable(text: string): string {
+  return text.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '\ufffd');
+}

@@ -16,6 +16,7 @@
     "e2e": "esbuild scripts/e2e.ts --bundle --platform=node --format=esm --outfile=scripts/.e2e.mjs --log-level=warning && node scripts/.e2e.mjs",
     "dev:server": "cd apps/server && ./mvnw spring-boot:test-run",
     "test:ui": "playwright test",
+    "screenshots": "esbuild scripts/screenshots.ts --bundle --platform=node --format=esm --external:@playwright/test --outfile=scripts/.screenshots.mjs --log-level=warning && node scripts/.screenshots.mjs",
     "load:seed": "esbuild scripts/load/seed.ts --bundle --platform=node --format=esm --outfile=scripts/load/.seed.mjs --log-level=warning && node scripts/load/.seed.mjs",
     "load:bench": "esbuild scripts/load/bench.ts --bundle --platform=node --format=esm --outfile=scripts/load/.bench.mjs --log-level=warning && node scripts/load/.bench.mjs",
     "load:k6": "k6 run scripts/load/k6.js"

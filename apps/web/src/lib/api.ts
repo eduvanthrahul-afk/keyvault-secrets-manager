@@ -162,6 +162,8 @@ export const api = {
     me: () => get<{ profile: Profile; recoveryCodesRemaining: number; activeSessions: number }>('/api/account'),
     updateProfile: (displayName: string) => patch<Profile>('/api/account/profile', { displayName }),
     changePassword: (body: unknown) => post<void>('/api/account/password', body),
+    upgradeIdentity: (body: { currentAuthKey: string; publicKey: string; protectedPrivateKey: string; grants: { environmentId: string; keyVersion: number; wrappedKey: string }[] }) =>
+      put<void>('/api/account/identity', body),
     saveKeyring: (keyring: string) => put<void>('/api/account/keyring', { keyring }),
     rotateRecovery: (body: unknown) => post<void>('/api/account/recovery-key', body),
     sessions: () => get<SessionInfo[]>('/api/account/sessions'),

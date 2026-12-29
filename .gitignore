@@ -13,6 +13,7 @@ secrets.properties
 coverage/
 apps/server/src/main/resources/static/
 scripts/.e2e.mjs
+scripts/.screenshots.mjs
 apps/server/.data/
 scripts/load/.seed.json
 scripts/load/.*.mjs
