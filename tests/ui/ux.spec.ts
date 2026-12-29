@@ -64,6 +64,7 @@ test('paste a .env anywhere, edit inline, undo a delete, bulk copy to another en
 
 test('keyboard shortcuts: / filters, n opens the editor with a generator, ? shows help', async ({ page }) => {
   await setup(page);
+  await expect(page.getByRole('button', { name: 'Add secret' }).first()).toBeVisible(); // the shortcuts belong to the secrets view
   await page.keyboard.press('n');
   await expect(page.getByRole('dialog', { name: /Add secret/ })).toBeVisible();
   await page.getByLabel('Name').fill('SESSION_SECRET');
