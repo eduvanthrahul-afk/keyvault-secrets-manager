@@ -15,17 +15,17 @@ public final class ProjectDtos {
 
     public record GrantInput(
             @NotBlank @Pattern(regexp = Validation.UUID) String userId,
-            @NotBlank @Pattern(regexp = Validation.SEALED) @Size(max = 400) String wrappedKey) {}
+            @NotBlank @Pattern(regexp = Validation.SEALED) @Size(max = Validation.MAX_SEALED) String wrappedKey) {}
 
     public record EnvGrantInput(
             @NotBlank @Pattern(regexp = Validation.UUID) String environmentId,
-            @NotBlank @Pattern(regexp = Validation.SEALED) @Size(max = 400) String wrappedKey) {}
+            @NotBlank @Pattern(regexp = Validation.SEALED) @Size(max = Validation.MAX_SEALED) String wrappedKey) {}
 
     public record NewEnvironment(
             @NotBlank @Pattern(regexp = Validation.UUID) String id,
             @NotBlank @Size(max = 40) String name,
             @NotBlank @Pattern(regexp = Validation.SLUG) String slug,
-            @NotBlank @Pattern(regexp = Validation.SEALED) @Size(max = 400) String wrappedKey) {}
+            @NotBlank @Pattern(regexp = Validation.SEALED) @Size(max = Validation.MAX_SEALED) String wrappedKey) {}
 
     public record CreateProjectRequest(
             @NotBlank @Pattern(regexp = Validation.UUID) String id,
@@ -53,7 +53,7 @@ public final class ProjectDtos {
     public record ChangeRoleRequest(@NotNull Role role) {}
 
     public record SetGrantRequest(
-            @NotBlank @Pattern(regexp = Validation.SEALED) @Size(max = 400) String wrappedKey,
+            @NotBlank @Pattern(regexp = Validation.SEALED) @Size(max = Validation.MAX_SEALED) String wrappedKey,
             int keyVersion) {}
 
     // ---- views

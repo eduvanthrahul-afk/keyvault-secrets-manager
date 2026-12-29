@@ -9,6 +9,7 @@
 //   Account Key ──wraps──▶ X25519 private key (identity used to receive shared env keys)
 
 import { argon2id } from 'hash-wasm';
+import { braidPublicKey, generateBraidPrivateKey, isBraidPrivateKey } from './braid';
 import { CryptoError, fromB64u, fromBase32, fromUtf8, toB64u, toBase32, utf8, wipe } from './encoding';
 import {
   context,
@@ -176,6 +177,24 @@ function openIdentity(accountKey: Uint8Array, account: Pick<ProtectedAccount, 'p
   }
   return { privateKey, publicKey };
 }
+
+/**
+ * Gives an account from before v3 a braided identity. Returns null when there is nothing to do. The X25519 part
+ * stays, so grants people already sealed to this account still open; the new strands are fresh randomness.
+ */
+export function upgradeIdentity(unlocked: UnlockedAccount): { identity: X25519KeyPair; publicKey: string; protectedPrivateKey: string } | null {
+  if (isBraidPrivateKey(unlocked.identity.privateKey)) return null;
+  const privateKey = generateBraidPrivateKey(unlocked.identity.privateKey);
+  const identity = { privateKey, publicKey: braidPublicKey(privateKey) };
+  return { identity, publicKey: toB64u(identity.publicKey), protectedPrivateKey: encrypt(unlocked.accountKey, privateKey, AAD_PRIVATE_KEY) };
+}
+
+/** True when `next` is the braided upgrade of the classic key `known`. It still has to be verified again: only the X25519 part is proven. */
+export const isUpgradeOf = (known: string, next: string): boolean => {
+  const a = fromB64u(known);
+  const b = fromB64u(next);
+  return a.length === 32 && b.length > 32 && equalBytes(a, b.subarray(0, 32));
+};
 
 /** Re-wraps the existing account key under a new password. Secrets are untouched. */
 export async function changePassword(unlocked: UnlockedAccount, newPassword: string, kdf: KdfParams = DEFAULT_KDF) {

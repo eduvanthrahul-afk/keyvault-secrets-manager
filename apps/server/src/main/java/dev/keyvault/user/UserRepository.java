@@ -92,6 +92,12 @@ public class UserRepository {
         db.sql("UPDATE users SET keyring = ?, updated_at = ? WHERE id = ?").params(keyring, Rows.now(), id).update();
     }
 
+    /** One-time upgrade of a pre-v3 identity. False if it was already upgraded (or another tab got there first). */
+    public boolean upgradeIdentity(UUID id, String oldPublicKey, String publicKey, String protectedPrivateKey) {
+        return db.sql("UPDATE users SET public_key = ?, protected_private_key = ?, updated_at = ? WHERE id = ? AND public_key = ?")
+                .params(publicKey, protectedPrivateKey, Rows.now(), id, oldPublicKey).update() == 1;
+    }
+
     public void setPendingTotp(UUID id, String secretEnc) {
         db.sql("UPDATE users SET totp_secret_enc = ?, totp_enabled = FALSE, totp_last_step = 0 WHERE id = ?")
                 .params(secretEnc, id).update();

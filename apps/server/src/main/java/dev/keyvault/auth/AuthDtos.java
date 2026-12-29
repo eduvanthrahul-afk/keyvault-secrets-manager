@@ -28,7 +28,7 @@ public final class AuthDtos {
             @NotBlank @Pattern(regexp = Validation.B64U) @Size(min = 22, max = 64) String salt,
             @NotBlank @Pattern(regexp = Validation.KEY_32) String authKey,
             @NotBlank @Pattern(regexp = Validation.ENVELOPE) @Size(max = Validation.MAX_SMALL_CT) String protectedAccountKey,
-            @NotBlank @Pattern(regexp = Validation.KEY_32) String publicKey,
+            @NotBlank @Pattern(regexp = Validation.PUBLIC_KEY) String publicKey,
             @NotBlank @Pattern(regexp = Validation.ENVELOPE) @Size(max = Validation.MAX_SMALL_CT) String protectedPrivateKey,
             @NotBlank @Pattern(regexp = Validation.KEY_32) String recoveryVerifier,
             @NotBlank @Pattern(regexp = Validation.ENVELOPE) @Size(max = Validation.MAX_SMALL_CT) String recoveryProtectedAccountKey) {}
