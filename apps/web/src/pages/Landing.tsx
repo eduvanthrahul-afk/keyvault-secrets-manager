@@ -175,7 +175,7 @@ export function Landing() {
               <tbody>{PRIMITIVES.map(([a, b, c]) => <tr key={a}><td>{a}</td><td className="nowrap">{b}</td><td className="muted">{c}</td></tr>)}</tbody>
             </table>
           </div>
-          <p className="after">The algorithms are published standards from the noble libraries. The way KeyVault combines them is its own and has not been independently audited.</p>
+          <p className="after">The algorithms are published ones, from the noble libraries. The way KeyVault combines them is its own and has not been independently audited.</p>
         </section>
 
         <section className="container closing">
