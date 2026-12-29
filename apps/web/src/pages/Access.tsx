@@ -222,6 +222,7 @@ function Limits({ model, log }: { model: AccessModel; log: ActivityLog }) {
         <li>Copies. A value that was copied, exported or passed to a program can be anywhere.</li>
         <li>People who already left, or lost a key before it was rotated. Rotating is what locks them out.</li>
         <li>Who is behind an access token. It works for anyone who has it.</li>
+        <li>Who was told the offline phrase. Where one is required, a person can't read until they enter it.</li>
         {model.hiddenTokens.length > 0 && <li>Names of tokens in {list(model.hiddenTokens.map((t) => t.env.name))}. The server only lists them to developers who hold that key.</li>}
         <li>{!log.available ? 'Who read what. The activity log is visible to developers and above.'
           : log.complete ? 'Reads are recorded per environment, not per secret.'

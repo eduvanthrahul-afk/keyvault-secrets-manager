@@ -159,11 +159,7 @@ const browser = await chromium.launch({ channel: process.env.PW_CHANNEL });
 try {
   const visitor = await (await browser.newContext({ baseURL: BASE, viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' })).newPage();
   await visitor.goto('/');
-  await visitor.getByRole('button', { name: 'Flip one bit' }).click();
   await shoot(visitor, 'landing');
-  await visitor.locator('.note').scrollIntoViewIfNeeded();
-  await visitor.locator('.note').screenshot({ path: `${OUT}/landing-demo.png` });
-  console.log(`${OUT}/landing-demo.png`);
 
   const page = await open('light', mara.email);
   await page.getByRole('link', { name: 'payments-api' }).first().click();
