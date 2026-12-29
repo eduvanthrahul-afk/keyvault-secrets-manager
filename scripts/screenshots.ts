@@ -180,7 +180,31 @@ try {
   await page.getByText('WEBHOOK_RETRY_LIMIT').first().waitFor();
   await shoot(page, 'offboarding');
 
-  await section('Secrets');
+  await section('Tripwires');
+  for (const [name, placement] of [['Old laptop backup', 'the backup of the build laptop'], ['Wiki page', 'the deploy notes in the team wiki']] as const) {
+    await page.getByRole('button', { name: /^(Create a|New) tripwire$/ }).click();
+    await page.getByLabel('Name', { exact: true }).fill(name);
+    await page.getByLabel('Where you will plant it').fill(placement);
+    await page.getByRole('dialog').getByRole('button', { name: 'Create tripwire' }).click();
+    const decoy = parseServiceToken((await page.getByTestId('tripwire-token').textContent())!);
+    await page.getByRole('button', { name: "I've copied it" }).click();
+    if (name === 'Wiki page') continue;
+    await call('GET', '/api/v1/service/secrets', undefined, { Authorization: `KV-Service-Token ${decoy.tokenId}.${decoy.authSecret}`, 'User-Agent': 'curl/8.7.1' });
+  }
+  await page.reload();
+  await page.getByLabel('Master password').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Unlock', exact: true }).click();
+  await page.getByRole('article', { name: 'Old laptop backup' }).waitFor({ timeout: 30_000 });
+  await shoot(page, 'tripwires');
+
+  await page.getByRole('link', { name: 'Account & security' }).click();
+  await page.getByRole('button', { name: 'Choose guardians' }).click();
+  for (const name of ['tomas', 'priya', 'wen']) await page.getByRole('dialog').getByRole('checkbox', { name: new RegExp(`${name}@`) }).check();
+  await shoot(page, 'guardians');
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('link', { name: 'Projects' }).first().click();
+  await page.getByRole('link', { name: 'payments-api' }).first().click();
   await page.getByText('DATABASE_URL').first().waitFor();
   await page.keyboard.press('Control+k');
   await page.getByLabel('Search', { exact: true }).fill('payments');

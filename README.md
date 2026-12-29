@@ -40,6 +40,8 @@ KeyVault stores your team's API keys and environment variables **encrypted in th
 | ![Environment compare](docs/media/compare.png) | ![Command palette](docs/media/command-palette.png) |
 | **Access map: who can open what** | **Offboarding: what changes when someone leaves** |
 | ![Access map](docs/media/access-map.png) | ![Offboarding plan](docs/media/offboarding.png) |
+| **Tripwires: a stolen decoy raises the alarm** | **Guardians: teammates who can help you back in** |
+| ![Tripwires](docs/media/tripwires.png) | ![Choosing guardians](docs/media/guardians.png) |
 
 ## Features
 
