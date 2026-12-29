@@ -1,7 +1,7 @@
 // Cross-platform child process launch WITHOUT handing a concatenated string to a shell.
 // POSIX: plain execvp. Windows: resolve the command on PATH/PATHEXT; .exe/.com run directly,
 // .cmd/.bat shims (npm, npx, yarn…) go through cmd.exe with every argument escaped.
-import { spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess, type StdioOptions } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 
@@ -25,13 +25,13 @@ export function escapeCmdArg(arg: string): string {
   return a.replace(/[()%!^"<>&|]/g, '^$&');
 }
 
-export function launch(command: string[], env: NodeJS.ProcessEnv): ChildProcess {
+export function launch(command: string[], env: NodeJS.ProcessEnv, stdio: StdioOptions = 'inherit'): ChildProcess {
   const [cmd, ...args] = command as [string, ...string[]];
-  if (process.platform !== 'win32') return spawn(cmd, args, { env, stdio: 'inherit' });
+  if (process.platform !== 'win32') return spawn(cmd, args, { env, stdio });
   const resolved = resolveWindowsCommand(cmd, env) ?? cmd;
   if (/\.(cmd|bat)$/i.test(resolved)) {
     const line = [escapeCmdArg(resolved), ...args.map(escapeCmdArg)].join(' ');
-    return spawn(env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], { env, stdio: 'inherit', windowsVerbatimArguments: true });
+    return spawn(env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `"${line}"`], { env, stdio, windowsVerbatimArguments: true });
   }
-  return spawn(resolved, args, { env, stdio: 'inherit' });
+  return spawn(resolved, args, { env, stdio });
 }
