@@ -8,6 +8,7 @@ import { hkdf } from '@noble/hashes/hkdf.js';
 import { hmac } from '@noble/hashes/hmac.js';
 import { sha256 } from '@noble/hashes/sha2.js';
 import { randomBytes as nobleRandom } from '@noble/hashes/utils.js';
+import { braidOpen, braidPublicKey, BRAID_PREFIX, braidSeal, braidSender, generateBraidPrivateKey, isBraidPrivateKey, isBraidPublicKey } from './braid';
 import { concat, CryptoError, fromB64u, toB64u, utf8 } from './encoding';
 
 export const KEY_BYTES = 32;
@@ -63,26 +64,36 @@ export function decrypt(key: Uint8Array, envelope: string, aad: Uint8Array, pref
   }
 }
 
+/** An identity. New ones are braided (see braid.ts); accounts made before v3 hold a bare 32-byte X25519 key until upgraded. */
 export interface X25519KeyPair {
   privateKey: Uint8Array;
   publicKey: Uint8Array;
 }
 
 export function generateKeyPair(): X25519KeyPair {
+  const privateKey = generateBraidPrivateKey();
+  return { privateKey, publicKey: braidPublicKey(privateKey) };
+}
+
+export function publicKeyFromPrivate(privateKey: Uint8Array): Uint8Array {
+  return isBraidPrivateKey(privateKey) ? braidPublicKey(privateKey) : x25519.getPublicKey(privateKey);
+}
+
+function ephemeralX25519(): X25519KeyPair {
   const privateKey = x25519.utils.randomSecretKey();
   return { privateKey, publicKey: x25519.getPublicKey(privateKey) };
 }
 
-export function publicKeyFromPrivate(privateKey: Uint8Array): Uint8Array {
-  return x25519.getPublicKey(privateKey);
-}
+/** Pre-v3 formats only know the X25519 part, which an upgraded identity keeps. */
+const classic = (k: X25519KeyPair): X25519KeyPair => ({ privateKey: k.privateKey.subarray(0, 32), publicKey: k.publicKey.subarray(0, 32) });
 
 /**
  * Anonymous sealed box (ECIES-style, similar in spirit to HPKE base mode):
  * ephemeral X25519 -> HKDF(shared, eph_pk || recipient_pk) -> XChaCha20-Poly1305.
  */
 export function seal(recipientPublicKey: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): string {
-  const eph = generateKeyPair();
+  const eph = ephemeralX25519();
+  recipientPublicKey = recipientPublicKey.subarray(0, 32);
   const key = sealKey(x25519.getSharedSecret(eph.privateKey, recipientPublicKey), eph.publicKey, recipientPublicKey);
   const nonce = randomBytes(NONCE_BYTES);
   const ct = xchacha20poly1305(key, nonce, aad).encrypt(plaintext);
@@ -92,6 +103,7 @@ export function seal(recipientPublicKey: Uint8Array, plaintext: Uint8Array, aad:
 }
 
 export function openSealed(recipient: X25519KeyPair, sealed: string, aad: Uint8Array): Uint8Array {
+  recipient = classic(recipient);
   if (!sealed.startsWith(SEALED_PREFIX)) throw new CryptoError('Unsupported sealed-box version');
   const raw = fromB64u(sealed.slice(SEALED_PREFIX.length));
   if (raw.length < 32 + NONCE_BYTES + 16) throw new CryptoError('Sealed box too short');
@@ -125,8 +137,14 @@ function sealKey(shared: Uint8Array, ephPub: Uint8Array, recipientPub: Uint8Arra
  * produce one. Anyone who knows a public key can make an anonymous sealed box, including the server.
  *   kv2s. = sender_pk(32) || eph_pk(32) || nonce(24) || ciphertext
  */
-export function sealFrom(sender: X25519KeyPair, recipientPublicKey: Uint8Array, plaintext: Uint8Array, aad: Uint8Array): string {
-  const eph = generateKeyPair();
+export function sealFrom(sender: X25519KeyPair, recipientPublicKey: Uint8Array, plaintext: Uint8Array, aad: Uint8Array, strand?: Uint8Array): string {
+  if (isBraidPrivateKey(sender.privateKey) && isBraidPublicKey(recipientPublicKey)) return braidSeal(sender, recipientPublicKey, plaintext, aad, strand);
+  // Someone has not upgraded yet. Never drop a strand silently.
+  if (strand) throw new CryptoError('Both people need an upgraded identity to use an offline phrase');
+  if (recipientPublicKey.length !== 32 && !isBraidPublicKey(recipientPublicKey)) throw new CryptoError('Unexpected public key length');
+  sender = classic(sender);
+  recipientPublicKey = recipientPublicKey.subarray(0, 32);
+  const eph = ephemeralX25519();
   const key = authSealKey(
     x25519.getSharedSecret(eph.privateKey, recipientPublicKey),
     x25519.getSharedSecret(sender.privateKey, recipientPublicKey),
@@ -141,6 +159,7 @@ export function sealFrom(sender: X25519KeyPair, recipientPublicKey: Uint8Array, 
 
 /** The public key a sealed box claims to come from (proved only by opening it), or null for anonymous boxes. */
 export function sealedSender(sealed: string): Uint8Array | null {
+  if (sealed.startsWith(BRAID_PREFIX)) return braidSender(sealed);
   if (!sealed.startsWith(AUTH_SEALED_PREFIX)) return null;
   const raw = fromB64u(sealed.slice(AUTH_SEALED_PREFIX.length));
   if (raw.length < 64 + NONCE_BYTES + 16) throw new CryptoError('Sealed box too short');
@@ -148,7 +167,10 @@ export function sealedSender(sealed: string): Uint8Array | null {
 }
 
 /** Opens a sender-authenticated box. Success proves `sealedSender(sealed)` made it; the caller decides whether to trust them. */
-export function openSealedFrom(recipient: X25519KeyPair, sealed: string, aad: Uint8Array): Uint8Array {
+export function openSealedFrom(recipient: X25519KeyPair, sealed: string, aad: Uint8Array, strand?: Uint8Array): Uint8Array {
+  if (sealed.startsWith(BRAID_PREFIX)) return braidOpen(recipient, sealed, aad, strand);
+  if (strand) throw new CryptoError('This key was shared without the offline phrase this project requires');
+  recipient = classic(recipient);
   const sender = sealedSender(sealed);
   if (!sender) throw new CryptoError('Sealed box does not identify its sender');
   const raw = fromB64u(sealed.slice(AUTH_SEALED_PREFIX.length));

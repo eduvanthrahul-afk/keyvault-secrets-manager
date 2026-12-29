@@ -47,8 +47,8 @@ function versionPart(v: number): string {
  * Share an environment key with a member (or yourself). `sender` is your own identity: the recipient
  * can verify that the key came from you and was not planted by the server.
  */
-export function wrapEnvKeyForMember(sender: X25519KeyPair, envKey: Uint8Array, memberPublicKeyB64: string, ref: EnvRef, keyVersion: number): string {
-  return sealFrom(sender, fromB64u(memberPublicKeyB64), envKey, envKeyAad(ref, keyVersion));
+export function wrapEnvKeyForMember(sender: X25519KeyPair, envKey: Uint8Array, memberPublicKeyB64: string, ref: EnvRef, keyVersion: number, strand?: Uint8Array): string {
+  return sealFrom(sender, fromB64u(memberPublicKeyB64), envKey, envKeyAad(ref, keyVersion), strand);
 }
 
 /** Who a wrapped key claims to come from (base64url public key), or null for the old unauthenticated format. */
@@ -60,21 +60,22 @@ export function grantSender(wrapped: string): string | null {
 export class UntrustedGrantError extends CryptoError {}
 
 /** Opens a grant made by you or by one of `trustedSenders` (public keys you verified). Refuses everything else. */
-export function unwrapEnvKey(identity: X25519KeyPair, wrapped: string, ref: EnvRef, keyVersion: number, trustedSenders: Iterable<string> = []): Uint8Array {
+export function unwrapEnvKey(identity: X25519KeyPair, wrapped: string, ref: EnvRef, keyVersion: number, trustedSenders: Iterable<string> = [], strand?: Uint8Array): Uint8Array {
   const sender = grantSender(wrapped);
   if (!sender || (sender !== toB64u(identity.publicKey) && ![...trustedSenders].includes(sender))) {
     throw new UntrustedGrantError('This environment key was not shared by someone you have verified');
   }
-  return unwrapUnverifiedEnvKey(identity, wrapped, ref, keyVersion);
+  return unwrapUnverifiedEnvKey(identity, wrapped, ref, keyVersion, strand);
 }
 
 /**
  * Opens a grant WITHOUT checking who made it, including the old anonymous format. Only for the flow
  * where the user explicitly confirms the source; re-wrap the result for yourself afterwards.
  */
-export function unwrapUnverifiedEnvKey(identity: X25519KeyPair, wrapped: string, ref: EnvRef, keyVersion: number): Uint8Array {
+export function unwrapUnverifiedEnvKey(identity: X25519KeyPair, wrapped: string, ref: EnvRef, keyVersion: number, strand?: Uint8Array): Uint8Array {
+  if (strand && !grantSender(wrapped)) throw new CryptoError('This key was shared without the offline phrase this project requires');
   const key = grantSender(wrapped)
-    ? openSealedFrom(identity, wrapped, envKeyAad(ref, keyVersion))
+    ? openSealedFrom(identity, wrapped, envKeyAad(ref, keyVersion), strand)
     : openSealed(identity, wrapped, legacyEnvKeyAad(ref));
   if (key.length !== 32) throw new CryptoError('Unexpected environment key length');
   return key;
