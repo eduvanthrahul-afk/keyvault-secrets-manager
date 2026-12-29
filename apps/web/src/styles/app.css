@@ -40,6 +40,7 @@
   --shadow-md: 0 4px 14px -4px rgba(8, 40, 44, 0.16);
   --shadow-lg: 0 24px 48px -16px rgba(8, 40, 44, 0.3);
   --ring: 0 0 0 2px var(--bg), 0 0 0 4px var(--accent);
+  --selected: var(--surface);
   --seal-l: 34%;
 
   --font: 'Geist Sans', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
@@ -86,6 +87,7 @@
   --shadow-sm: none;
   --shadow-md: 0 4px 18px -4px rgba(0, 0, 0, 0.6);
   --shadow-lg: 0 32px 80px -16px rgba(0, 0, 0, 0.9);
+  --selected: var(--surface-3);
   --seal-l: 70%;
   color-scheme: dark;
 }
@@ -116,7 +118,8 @@
     --shadow-sm: none;
     --shadow-md: 0 4px 18px -4px rgba(0, 0, 0, 0.6);
     --shadow-lg: 0 32px 80px -16px rgba(0, 0, 0, 0.9);
-    --seal-l: 70%;
+    --selected: var(--surface-3);
+  --seal-l: 70%;
     color-scheme: dark;
   }
 }
@@ -304,7 +307,7 @@ dialog.modal[open] { animation: modal-in 150ms ease-out; }
 .user-card .email { font-size: var(--fs-xs); color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .theme-switch { display: inline-flex; padding: 2px; gap: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
 .theme-switch button { height: 24px; width: 28px; display: grid; place-items: center; border: 0; background: transparent; color: var(--text-3); border-radius: 4px; cursor: pointer; }
-.theme-switch button[aria-pressed='true'] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+.theme-switch button[aria-pressed='true'] { background: var(--selected); color: var(--text); box-shadow: var(--shadow-sm); }
 
 .main-col { min-width: 0; display: flex; flex-direction: column; }
 .topbar {
@@ -368,6 +371,16 @@ dialog.modal[open] { animation: modal-in 150ms ease-out; }
 .tab.active, .tab[aria-selected='true'] { color: var(--text); }
 .tab.active::after, .tab[aria-selected='true']::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; background: var(--text); border-radius: 2px; }
 
+input[type='checkbox'] {
+  appearance: none; flex: none; width: 16px; height: 16px; margin: 2px; display: inline-grid; place-items: center; vertical-align: middle;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 3px; cursor: pointer;
+}
+input[type='checkbox']::before { content: ''; width: 10px; height: 10px; background: var(--primary-fg); clip-path: polygon(12% 48%, 0 62%, 39% 98%, 100% 18%, 86% 6%, 37% 71%); transform: scale(0); }
+input[type='checkbox']:checked { background: var(--primary-bg); border-color: var(--primary-bg); }
+input[type='checkbox']:checked::before { transform: none; }
+input[type='checkbox']:disabled { opacity: 0.5; cursor: not-allowed; }
+@media (forced-colors: active) { input[type='checkbox'] { appearance: auto; } }
+
 .env-switch { display: inline-flex; padding: 3px; gap: 2px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); flex-wrap: wrap; align-self: flex-start; }
 .env-switch a {
   display: inline-flex; align-items: center; gap: 7px; height: 28px; padding: 0 12px; border-radius: var(--radius-sm);
@@ -377,7 +390,7 @@ dialog.modal[open] { animation: modal-in 150ms ease-out; }
 .env-switch a[data-env='staging']::before { background: var(--warning); }
 .env-switch a[data-env='production']::before { background: var(--danger); }
 .env-switch a:hover { color: var(--text); text-decoration: none; }
-.env-switch a.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+.env-switch a.active { background: var(--selected); color: var(--text); box-shadow: var(--shadow-sm); }
 .env-switch .lock { width: 12px; height: 12px; opacity: 0.6; }
 .env-switch .faint { font-family: var(--mono); font-size: var(--fs-xs); }
 
