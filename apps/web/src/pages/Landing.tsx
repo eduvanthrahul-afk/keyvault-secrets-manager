@@ -1,7 +1,8 @@
 import { Link } from 'react-router-dom';
+import { api } from '../lib/api';
 import { Logo } from '../components/Logo';
-import { Icon } from '../components/ui';
-import { useVault } from '../lib/vault';
+import { Icon } from '../components/Icon';
+import { useEffect, useState } from 'react';
 
 const REPO = 'https://github.com/eduvanthrahul-afk/keyvault-secrets-manager';
 
@@ -27,8 +28,8 @@ const PRIMITIVES = [
 ];
 
 export function Landing() {
-  const { status } = useVault();
-  const signedIn = status === 'locked' || status === 'unlocked';
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => { void api.auth.session().then(() => setSignedIn(true), () => {}); }, []);
   return (
     <div className="landing">
       <header className="site-nav">
