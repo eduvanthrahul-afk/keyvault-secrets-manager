@@ -44,7 +44,7 @@ class GuardianIntegrationTest {
     static String key32() { return Codec.randomToken(32); }
     static String envelope() { return "kv1." + Codec.randomToken(48); }
     static String sealed() { return "kv3s." + Codec.randomToken(400); }
-    static String publicKey() { return Codec.randomToken(1632); }
+    static String publicKey() { return Codec.randomToken(1248); }
     static String uuid() { return UUID.randomUUID().toString(); }
 
     record Account(String email, String authKey, String verifier, Cookie cookie, String id) {}
@@ -361,9 +361,12 @@ class GuardianIntegrationTest {
         Account ada = register("ada"), bob = register("bob"), carol = register("carol");
         team(ada, bob, carol);
         Map<String, Object> body = setUpBody(ada, key32(), 2, bob, carol);
-        String big = "kv3s." + Codec.randomToken(32 * 1024);
+        String big = "kv3s." + Codec.randomToken(8 * 1024);
         body.put("shares", List.of(Map.of("guardianId", bob.id(), "index", 1, "sealedShare", big), Map.of("guardianId", carol.id(), "index", 2, "sealedShare", big)));
         call(post(MINE), ada, body, 200);
+        Map<String, Object> tooBig = setUpBody(ada, key32(), 2, bob, carol);
+        tooBig.put("shares", List.of(Map.of("guardianId", bob.id(), "index", 1, "sealedShare", big), Map.of("guardianId", carol.id(), "index", 2, "sealedShare", "kv3s." + Codec.randomToken(10 * 1024))));
+        call(post(MINE), ada, tooBig, 400);
         String id = uuid();
         call(post(PUBLIC), null, Map.of("id", id, "email", ada.email(), "publicKey", publicKey()), 200);
         assertThat(call(get(HELD), bob, null, 200).at("/0/sealedShare").asText()).isEqualTo(big);

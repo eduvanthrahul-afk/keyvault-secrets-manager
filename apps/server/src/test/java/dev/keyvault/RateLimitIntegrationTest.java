@@ -118,7 +118,7 @@ class RateLimitIntegrationTest {
     }
 
     int askGuardians(String email, String ip) throws Exception {
-        return send("/api/public/guardian-requests", Map.of("id", UUID.randomUUID(), "email", email, "publicKey", Codec.randomToken(1632)), ip, null)
+        return send("/api/public/guardian-requests", Map.of("id", UUID.randomUUID(), "email", email, "publicKey", Codec.randomToken(1248)), ip, null)
                 .getResponse().getStatus();
     }
 

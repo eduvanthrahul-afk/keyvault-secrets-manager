@@ -261,8 +261,14 @@ describe('guardians', () => {
     expect(() => createGuardianSet({ ...ada, identity: classic }, g, 2, recoveryKey)).toThrow(/upgrade/);
     for (const box of [...set.shares.map((s) => s.sealedShare), ...sealed]) {
       expect(box.startsWith(BRAID_PREFIX)).toBe(true);
-      expect(box.length).toBeLessThan(32_000);
     }
+    // The server refuses more than 12,000 characters, so the longest names and emails have to fit.
+    const long = { ...ada, email: `${'x'.repeat(308)}@example.com`, displayName: '\u6f22'.repeat(80) };
+    const wide = setFor(long);
+    const ask = await createHelpRequest(long.email);
+    const reply = await answerHelpRequest({ ...team[0]!, displayName: long.displayName }, open(0, wide, long), 'verified', [ask], ask.code);
+    expect(reply!.sealedReply.length).toBeLessThan(12_000);
+    expect(openReply(ask, reply!.sealedReply).guardian).toBe(long.displayName);
     // A server that breaks X25519 and sends a downgraded reply is refused even with the right code.
     const downgraded = sealFrom(classic, request.keys.publicKey, utf8(JSON.stringify({ ...replies[0], code: request.code, email: request.email })), context('guardian-reply', request.id));
     expect(downgraded.startsWith('kv2s.')).toBe(true);

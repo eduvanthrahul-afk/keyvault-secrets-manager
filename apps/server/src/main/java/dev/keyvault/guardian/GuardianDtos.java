@@ -12,7 +12,7 @@ public final class GuardianDtos {
 
     /** Braided seals only: a recorded share is worth attacking years from now. */
     static final String SEALED = "^kv3s\\.[A-Za-z0-9_-]+$";
-    static final int MAX_SEALED = 44_000; // 32 KB as base64url; a reply also carries the owner's public key
+    static final int MAX_SEALED = 12_000; // a reply also carries the owner's public key and email
 
     public record ShareInput(@NotNull UUID guardianId, @Min(1) @Max(8) int index,
                              @NotBlank @Pattern(regexp = SEALED) @Size(max = MAX_SEALED) String sealedShare) {}

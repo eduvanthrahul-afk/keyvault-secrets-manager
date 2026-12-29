@@ -36,7 +36,7 @@ export function useHeldShares() {
   return { ...query, held };
 }
 
-// Checking a seal's signature takes a noticeable moment, and the list refreshes all the time. Keyed by the identity
+// Opening seals is slow on old phones, and the list refreshes all the time. Keyed by the identity
 // object, so locking the vault drops everything.
 const opened = new WeakMap<object, Map<string, HeldShare | null>>();
 
