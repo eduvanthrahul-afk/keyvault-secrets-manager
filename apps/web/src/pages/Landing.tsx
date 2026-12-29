@@ -16,7 +16,7 @@ const ROSETTE = [weave(400, 352, 40, 28, 8, 0.2, 840), weave(400, 262, 52, 18, 1
 const PRIMITIVES = [
   ['Master password', 'Argon2id', '64 MiB, 3 passes, in your browser. The client refuses weaker settings from the server.'],
   ['Secrets', 'XChaCha20-Poly1305', 'Bound to the project, environment, secret, field and version they were written for.'],
-  ['Sharing', 'X25519 and ML-KEM-1024', 'Reading a recorded share means breaking both. The sender signs with SLH-DSA, and you can add a phrase that you pass on in person.'],
+  ['Sharing', 'X25519 and ML-KEM-768', 'Combined with X-Wing, a published recipe. Reading a recorded share means breaking both. You can add a phrase that you pass on in person.'],
   ['Unique names', 'HMAC-SHA256', 'The server can refuse a duplicate name without knowing the name.'],
   ['Audit log', 'SHA-256 chain', 'Editing or removing an entry breaks every entry after it.'],
   ['Passkeys', 'WebAuthn PRF', 'The unlock key is derived inside your device.'],
@@ -175,7 +175,7 @@ export function Landing() {
               <tbody>{PRIMITIVES.map(([a, b, c]) => <tr key={a}><td>{a}</td><td className="nowrap">{b}</td><td className="muted">{c}</td></tr>)}</tbody>
             </table>
           </div>
-          <p className="after">The algorithms are published ones, from the noble libraries. The way KeyVault combines them is its own and has not been independently audited.</p>
+          <p className="after">The algorithms and X-Wing are published. The way KeyVault puts them together has not been independently audited.</p>
         </section>
 
         <section className="container closing">
