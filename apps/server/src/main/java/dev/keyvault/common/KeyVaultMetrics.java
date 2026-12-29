@@ -38,6 +38,10 @@ public class KeyVaultMetrics {
         registry.counter("keyvault.auth.passkey_unlocks").increment();
     }
 
+    public void tripwireHits(int count) {
+        registry.counter("keyvault.tripwires.hits").increment(count);
+    }
+
     public Counter registrations() {
         return registry.counter("keyvault.auth.registrations");
     }

@@ -88,7 +88,13 @@ public class AuditService {
 
     @Transactional
     public void record(Event e, String chainKey) {
-        append(chainKey, List.of(new Pending(e, chainKey, ClientInfo.current(), Instant.now().truncatedTo(ChronoUnit.MICROS))));
+        record(e, chainKey, ClientInfo.current());
+    }
+
+    /** For events written outside the request they describe, where the caller's address has to be passed in. */
+    @Transactional
+    public void record(Event e, String chainKey, ClientInfo client) {
+        append(chainKey, List.of(new Pending(e, chainKey, client, Instant.now().truncatedTo(ChronoUnit.MICROS))));
     }
 
     // ------------------------------------------------------------ buffered reads
@@ -159,11 +165,17 @@ public class AuditService {
     }
 
     public List<EventView> list(String chainKey, Long beforeSeq, int limit) {
+        return list(List.of(chainKey), beforeSeq, limit);
+    }
+
+    /** Newest first across several chains. */
+    public List<EventView> list(List<String> chainKeys, Long beforeSeq, int limit) {
         flushNow();
         return db.sql("""
-                SELECT * FROM audit_events WHERE chain_key = ? AND seq < ? ORDER BY seq DESC LIMIT ?
+                SELECT * FROM audit_events WHERE chain_key IN (:chains) AND seq < :before ORDER BY seq DESC LIMIT :limit
                 """)
-                .params(chainKey, beforeSeq == null ? Long.MAX_VALUE : beforeSeq, Math.min(Math.max(limit, 1), 200))
+                .param("chains", chainKeys).param("before", beforeSeq == null ? Long.MAX_VALUE : beforeSeq)
+                .param("limit", Math.min(Math.max(limit, 1), 200))
                 .query((rs, i) -> new EventView(rs.getLong("seq"), rs.getLong("chain_index"), Rows.instant(rs, "occurred_at"),
                         rs.getString("actor_type"), Rows.uuid(rs, "actor_id"), rs.getString("actor_label"),
                         Rows.uuid(rs, "project_id"), rs.getString("action"), rs.getString("target_type"),

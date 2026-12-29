@@ -4,9 +4,11 @@ import dev.keyvault.audit.AuditService;
 import dev.keyvault.audit.AuditService.Actor;
 import dev.keyvault.audit.AuditService.Event;
 import dev.keyvault.auth.Principals;
+import dev.keyvault.common.ApiException;
 import dev.keyvault.common.Validation;
 import dev.keyvault.project.AccessService;
 import dev.keyvault.project.Role;
+import dev.keyvault.tripwire.TripwireService;
 import dev.keyvault.webhook.WebhookService.Created;
 import dev.keyvault.webhook.WebhookService.DeliveryView;
 import dev.keyvault.webhook.WebhookService.WebhookView;
@@ -61,9 +63,25 @@ public class WebhookController {
         UUID envId = req.environmentId() == null ? null : UUID.fromString(req.environmentId());
         if (envId != null) access.requireEnv(envId, p.userId(), Role.ADMIN, false);
         Created c = webhooks.create(projectId, envId, req.url(), req.format(), req.events(), p.userId());
-        audit.record(Event.of(Actor.user(p.userId(), p.email()), projectId, "webhook.created").target("webhook", c.webhook().id())
-                .details(Map.of("url", c.webhook().url(), "format", c.webhook().format(), "events", req.events())));
+        recordChange(projectId, "webhook.created", c.webhook(), true);
         return c;
+    }
+
+    /**
+     * Developers can read the project's audit chain, and a webhook that listens for tripwires says there is one.
+     * That subscription is therefore recorded on the tripwire chain, which only admins see; the project chain gets
+     * the other events, or nothing if there are none.
+     */
+    private void recordChange(UUID projectId, String action, WebhookView w, boolean withDetails) {
+        List<String> shared = w.events().stream().filter(e -> !WebhookService.ADMIN_ONLY.contains(e)).toList();
+        if (shared.size() < w.events().size()) recordOn(TripwireService.chainKey(projectId), projectId, action, w, withDetails ? w.events() : null);
+        if (!shared.isEmpty()) recordOn("project:" + projectId, projectId, action, w, withDetails ? shared : null);
+    }
+
+    private void recordOn(String chain, UUID projectId, String action, WebhookView w, List<String> events) {
+        var p = Principals.user();
+        Map<String, ?> details = events == null ? Map.of() : Map.of("url", w.url(), "format", w.format(), "events", events);
+        audit.record(Event.of(Actor.user(p.userId(), p.email()), projectId, action).target("webhook", w.id()).details(details), chain);
     }
 
     @PatchMapping("/{id}")
@@ -77,9 +95,10 @@ public class WebhookController {
     @Transactional
     public ResponseEntity<Void> delete(@PathVariable UUID projectId, @PathVariable UUID id) {
         admin(projectId);
-        var p = Principals.user();
+        WebhookView w = webhooks.list(projectId).stream().filter(x -> x.id().equals(id)).findFirst()
+                .orElseThrow(() -> ApiException.notFound("Webhook"));
         webhooks.delete(projectId, id);
-        audit.record(Event.of(Actor.user(p.userId(), p.email()), projectId, "webhook.deleted").target("webhook", id));
+        recordChange(projectId, "webhook.deleted", w, false);
         return ResponseEntity.noContent().build();
     }
 

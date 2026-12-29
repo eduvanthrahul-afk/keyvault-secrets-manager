@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Button, CopyButton, Field, Icon, Modal, Spinner, errorMessage, timeAgo, useToast } from '../components/ui';
 import { api, type WebhookFormat, type WebhookView } from '../lib/api';
 import { useProject } from './Project';
@@ -27,16 +28,17 @@ export function Webhooks() {
   const toast = useToast();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ['webhooks', project.id], queryFn: () => api.webhooks.list(project.id) });
-  const [creating, setCreating] = useState(false);
+  const wanted = useSearchParams()[0].get('event'); // ?event=… opens the form with just that event (linked from Tripwires)
+  const [creating, setCreating] = useState(!!wanted);
   const [url, setUrl] = useState('');
   const [envId, setEnvId] = useState('');
   const [format, setFormat] = useState<WebhookFormat>('slack');
-  const [events, setEvents] = useState<Set<string>>(new Set(SLACK_DEFAULT_EVENTS));
+  const [events, setEvents] = useState<Set<string>>(new Set(wanted ? [wanted] : SLACK_DEFAULT_EVENTS));
   const [secret, setSecret] = useState<string | null>(null);
   const [inspect, setInspect] = useState<WebhookView | null>(null);
   const invalidate = () => qc.invalidateQueries({ queryKey: ['webhooks', project.id] });
 
-  const pickFormat = (f: WebhookFormat) => { setFormat(f); setEvents(new Set(f === 'slack' ? SLACK_DEFAULT_EVENTS : JSON_DEFAULT_EVENTS)); };
+  const pickFormat = (f: WebhookFormat) => { setFormat(f); if (!wanted) setEvents(new Set(f === 'slack' ? SLACK_DEFAULT_EVENTS : JSON_DEFAULT_EVENTS)); };
   const onUrl = (v: string) => { setUrl(v); if (isSlackUrl(v) && format !== 'slack') pickFormat('slack'); };
   const slackUrlLooksWrong = format === 'slack' && url.trim() !== '' && !isSlackUrl(url);
 
@@ -156,6 +158,7 @@ export function Webhooks() {
                 onClick={() => setEvents((s) => { const n = new Set(s); if (n.has(ev)) n.delete(ev); else n.add(ev); return n; })}>{ev}</button>
             ))}
           </div>
+          {events.has('tripwire.triggered') && <span className="hint">Everyone who can read this channel or endpoint will learn that the project has tripwires. Use one that only admins can see.</span>}
         </div>
       </Modal>
 
