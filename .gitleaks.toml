@@ -8,6 +8,7 @@ useDefault = true
 description = "Known fake fixtures in tests and dev profiles"
 paths = [
   '''apps/server/src/test/resources/application-(dev|test)\.yml''',
+  '''apps/cli/test/.*\.test\.ts''',
   '''packages/crypto/test/.*\.test\.ts''',
   '''tests/ui/.*\.spec\.ts''',
   '''scripts/e2e\.ts''',

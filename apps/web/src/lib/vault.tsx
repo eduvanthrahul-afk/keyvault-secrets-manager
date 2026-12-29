@@ -9,11 +9,16 @@ import {
   deriveLoginKeys,
   encryptKeyring,
   grantSender,
+  isUpgradeOf,
+  needsOfflineStrand,
+  offlineStrand,
   unlockAccount,
   unlockFromAccountKey,
   unwrapAccountKeyWithPasskey,
   unwrapEnvKey,
+  upgradeIdentity,
   wipe,
+  wrapEnvKeyForMember,
   type Keyring,
   type SecretPlaintext,
   type UnlockedAccount,
@@ -28,14 +33,25 @@ type Status = 'loading' | 'signed-out' | 'locked' | 'unlocked';
 /**
  * Where an environment key came from. Only 'trusted' keys are ever used:
  * 'unverified' = shared by someone not verified yet, 'legacy' = shared before senders were recorded,
- * 'old' = older than one this browser already used, 'broken' = cannot be opened.
+ * 'old' = older than one this browser already used, 'phrase' = also needs the project's offline phrase,
+ * 'stripped' = the phrase used to be required here and suddenly is not, 'broken' = cannot be opened.
  */
-export type KeyTrust = 'trusted' | 'unverified' | 'legacy' | 'old' | 'broken';
-/** 'changed' = differs from the key verified earlier. Never legitimate: a user's key is permanent. */
-export type KeyStatus = 'verified' | 'unverified' | 'changed';
+export type KeyTrust = 'trusted' | 'unverified' | 'legacy' | 'old' | 'phrase' | 'stripped' | 'broken';
+/**
+ * 'changed' = differs from the key verified earlier. Never legitimate: a user's key is permanent, except for the one
+ * upgrade to a braided identity ('upgraded'), which has to be verified again.
+ */
+export type KeyStatus = 'verified' | 'unverified' | 'upgraded' | 'changed';
 interface Person { userId: string; publicKey: string }
 /** `old`: the server sent an older version than this browser has seen. `plain` is null if old or tampered. */
 export interface OpenedSecret { view: SecretView; plain: SecretPlaintext | null; old: boolean }
+
+// The keyring also remembers offline phrases. The server never sees them, and because the keyring is encrypted
+// it cannot quietly clear the note that an environment requires one. That note is the first key version sealed with it.
+const phraseEntry = (projectId: string) => `phrase:${projectId}`;
+const requiredEntry = (envId: string) => `offline:${envId}`;
+const requiresStrand = (ring: Keyring, envId: string, version: number) => !!ring[requiredEntry(envId)] && Number(ring[requiredEntry(envId)]) <= version;
+const people = (ring: Keyring) => Object.entries(ring).filter(([k]) => !k.includes(':')).map(([, v]) => v);
 
 interface VaultApi {
   status: Status;
@@ -58,6 +74,12 @@ interface VaultApi {
   keyStatus(person: Person): KeyStatus;
   /** Records public keys the user has just verified out-of-band. */
   verifyKeys(people: Person[]): Promise<void>;
+  /** Seals an environment key to someone, adding the offline strand where it is required. Pass `phrase` if it was only just saved. */
+  sealEnvKey(key: Uint8Array, publicKey: string, projectId: string, envId: string, version: number, phrase?: string): string;
+  offlinePhrase(projectId: string): string | null;
+  requiresPhrase(env: EnvironmentView): boolean;
+  /** Remembers the project's phrase and, per environment id, the first key version that must be sealed with it. */
+  saveOfflinePhrase(projectId: string, phrase: string, requiredFrom?: Record<string, number>): Promise<void>;
   /** Re-evaluates trust after local freshness data was cleared. */
   recheck(): void;
   refresh(): Promise<void>;
@@ -71,7 +93,7 @@ export function VaultProvider({ children }: { children: ReactNode }) {
   const [bundle, setBundle] = useState<SessionBundle | null>(null);
   const [account, setAccount] = useState<UnlockedAccount | null>(null);
   const envKeys = useRef(new Map<string, Uint8Array>());
-  const pendingKek = useRef<Uint8Array | null>(null);
+  const pendingLogin = useRef<{ kek: Uint8Array; authKey: string } | null>(null);
   const [epoch, setEpoch] = useState(0);
   const keyring = useMemo<Keyring>(() => {
     if (!account || !bundle?.keyring) return {};
@@ -134,16 +156,55 @@ export function VaultProvider({ children }: { children: ReactNode }) {
     };
   }, [status, clearKeys]);
 
-  const finishLogin = useCallback((session: SessionBundle, kek: Uint8Array) => {
+  /** Accounts from before v3 get a braided identity the first time they sign in with their password. */
+  const upgrade = useCallback(async (unlocked: UnlockedAccount, session: SessionBundle, authKey: string) => {
+    const next = upgradeIdentity(unlocked);
+    if (!next) return;
+    try {
+      const ring: Keyring = session.keyring ? decryptKeyring(unlocked.accountKey, session.keyring) : {};
+      const mine = b64.encode(unlocked.identity.publicKey);
+      const grants: { environmentId: string; keyVersion: number; wrappedKey: string }[] = [];
+      for (const { id: projectId } of await api.projects.list()) {
+        for (const env of (await api.projects.get(projectId)).environments) {
+          if (!env.wrappedKey) continue;
+          const ref = { projectId, environmentId: env.id };
+          let key: Uint8Array;
+          // Only keys from a trusted source are carried over. The rest still open and still ask to be confirmed.
+          try { key = unwrapEnvKey(unlocked.identity, env.wrappedKey, ref, env.grantKeyVersion!, people(ring)); } catch { continue; }
+          grants.push({ environmentId: env.id, keyVersion: env.grantKeyVersion!, wrappedKey: wrapEnvKeyForMember(next.identity, key, next.publicKey, ref, env.grantKeyVersion!) });
+          wipe(key);
+        }
+      }
+      await api.account.upgradeIdentity({ currentAuthKey: authKey, publicKey: next.publicKey, protectedPrivateKey: next.protectedPrivateKey, grants });
+      setBundle((b) => b && b.publicKey === mine ? { ...b, publicKey: next.publicKey, protectedPrivateKey: next.protectedPrivateKey } : b);
+      setAccount((a) => (a === unlocked ? { ...a, identity: next.identity } : a));
+    } catch { /* offline or a concurrent change: the old identity keeps working, and the next sign-in tries again */ }
+  }, []);
+
+  /** Starts from the stored copy, so entries added on another device meanwhile are kept. */
+  const updateKeyring = useCallback(async (change: (ring: Keyring) => void) => {
+    if (!account) throw new Error('Vault is locked');
+    const latest = await api.auth.session();
+    let stored: Keyring = {};
+    try { if (latest.keyring) stored = decryptKeyring(account.accountKey, latest.keyring); } catch { /* unreadable: rebuild */ }
+    const next: Keyring = { ...stored, ...keyring };
+    change(next);
+    const sealed = encryptKeyring(account.accountKey, next);
+    await api.account.saveKeyring(sealed);
+    setBundle((b) => b && { ...b, keyring: sealed });
+  }, [account, keyring]);
+
+  const finishLogin = useCallback((session: SessionBundle, kek: Uint8Array, authKey: string) => {
     try {
       const unlocked = unlockAccount(kek, session);
       setBundle(session);
       setAccount(unlocked);
       setStatus('unlocked');
+      void upgrade(unlocked, session, authKey);
     } finally {
       wipe(kek);
     }
-  }, []);
+  }, [upgrade]);
 
   const value = useMemo<VaultApi>(() => ({
     status,
@@ -155,19 +216,19 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const { authKey, kek } = await deriveLoginKeys(password, pre.salt, pre.kdf);
       const res = await api.auth.login(email, authKey);
       if (res.mfaRequired && res.mfaToken) {
-        pendingKek.current = kek;
+        pendingLogin.current = { kek, authKey };
         return { mfaToken: res.mfaToken };
       }
-      finishLogin(res.session!, kek);
+      finishLogin(res.session!, kek, authKey);
       return null;
     },
 
     async completeMfa(mfaToken, code) {
       const res = await api.auth.mfa(mfaToken, code);
-      const kek = pendingKek.current;
-      pendingKek.current = null;
-      if (!kek) throw new Error('Sign-in expired. Start again.');
-      finishLogin(res.session!, kek);
+      const pending = pendingLogin.current;
+      pendingLogin.current = null;
+      if (!pending) throw new Error('Sign-in expired. Start again.');
+      finishLogin(res.session!, pending.kek, pending.authKey);
     },
 
     async register(email, displayName, password) {
@@ -181,10 +242,12 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
     async unlock(password) {
       if (!bundle) throw new Error('No session');
-      const { kek } = await deriveLoginKeys(password, bundle.salt, bundle.kdf);
+      const { kek, authKey } = await deriveLoginKeys(password, bundle.salt, bundle.kdf);
       try {
-        setAccount(unlockAccount(kek, bundle));
+        const unlocked = unlockAccount(kek, bundle);
+        setAccount(unlocked);
         setStatus('unlocked');
+        void upgrade(unlocked, bundle, authKey);
       } catch {
         throw new Error('That master password is not correct.');
       } finally {
@@ -243,7 +306,9 @@ export function VaultProvider({ children }: { children: ReactNode }) {
       const cacheKey = `${env.id}:${version}`;
       let key = envKeys.current.get(cacheKey);
       if (!key) {
-        key = unwrapEnvKey(account.identity, env.wrappedKey, { projectId, environmentId: env.id }, version, Object.values(keyring));
+        const phrase = keyring[phraseEntry(projectId)];
+        const strand = phrase && (requiresStrand(keyring, env.id, version) || needsOfflineStrand(env.wrappedKey)) ? offlineStrand(phrase, projectId) : undefined;
+        key = unwrapEnvKey(account.identity, env.wrappedKey, { projectId, environmentId: env.id }, version, people(keyring), strand);
         envKeys.current.set(cacheKey, key);
         remember(userId, env.id, version, []);
       }
@@ -255,7 +320,10 @@ export function VaultProvider({ children }: { children: ReactNode }) {
         const sender = grantSender(env.wrappedKey!);
         if (isOldKey(bundle!.user.id, env.id, env.grantKeyVersion!)) return 'old';
         if (!sender) return 'legacy';
-        if (sender !== b64.encode(account!.identity.publicKey) && !Object.values(keyring).includes(sender)) return 'unverified';
+        if (sender !== b64.encode(account!.identity.publicKey) && !people(keyring).includes(sender)) return 'unverified';
+        const sealedWithPhrase = needsOfflineStrand(env.wrappedKey!);
+        if (requiresStrand(keyring, env.id, env.grantKeyVersion!) && !sealedWithPhrase) return 'stripped';
+        if (sealedWithPhrase && !keyring[phraseEntry(projectId)]) return 'phrase';
         this.envKey(projectId, env);
         return 'trusted';
       } catch {
@@ -281,29 +349,42 @@ export function VaultProvider({ children }: { children: ReactNode }) {
 
     keyStatus({ userId, publicKey }) {
       const known = keyring[userId];
-      return !known ? 'unverified' : known === publicKey ? 'verified' : 'changed';
+      return !known ? 'unverified' : known === publicKey ? 'verified' : isUpgradeOf(known, publicKey) ? 'upgraded' : 'changed';
     },
 
-    async verifyKeys(people) {
-      if (!account) throw new Error('Vault is locked');
-      // Start from the stored copy so keys verified on another device meanwhile are kept.
-      const latest = await api.auth.session();
-      let stored: Keyring = {};
-      try { if (latest.keyring) stored = decryptKeyring(account.accountKey, latest.keyring); } catch { /* unreadable: rebuild */ }
-      const next: Keyring = { ...stored, ...keyring };
-      for (const p of people) {
-        if (next[p.userId] && next[p.userId] !== p.publicKey) throw new Error('This key is different from the one you verified before');
-        next[p.userId] = p.publicKey;
-      }
-      const sealed = encryptKeyring(account.accountKey, next);
-      await api.account.saveKeyring(sealed);
-      setBundle((b) => b && { ...b, keyring: sealed });
+    async verifyKeys(checked) {
+      await updateKeyring((ring) => {
+        for (const p of checked) {
+          const known = ring[p.userId];
+          if (known && known !== p.publicKey && !isUpgradeOf(known, p.publicKey)) throw new Error('This key is different from the one you verified before');
+          ring[p.userId] = p.publicKey;
+        }
+      });
+    },
+
+    sealEnvKey(key, publicKey, projectId, envId, version, justSaved) {
+      const phrase = justSaved ?? keyring[phraseEntry(projectId)];
+      const strand = phrase && (justSaved || requiresStrand(keyring, envId, version)) ? offlineStrand(phrase, projectId) : undefined;
+      return wrapEnvKeyForMember(account!.identity, key, publicKey, { projectId, environmentId: envId }, version, strand);
+    },
+
+    offlinePhrase: (projectId) => keyring[phraseEntry(projectId)] ?? null,
+    requiresPhrase: (env) => requiresStrand(keyring, env.id, env.keyVersion),
+
+    async saveOfflinePhrase(projectId, phrase, requiredFrom = {}) {
+      wipe(offlineStrand(phrase, projectId)); // throws on a typo
+      await updateKeyring((ring) => {
+        const known = ring[phraseEntry(projectId)];
+        if (known && known !== phrase) throw new Error('This project already has a different offline phrase');
+        ring[phraseEntry(projectId)] = phrase;
+        for (const [id, version] of Object.entries(requiredFrom)) ring[requiredEntry(id)] ??= String(version);
+      });
     },
 
     recheck: () => setEpoch((n) => n + 1),
 
     refresh,
-  }), [status, bundle, account, keyring, epoch, finishLogin, clearKeys, refresh]);
+  }), [status, bundle, account, keyring, epoch, finishLogin, upgrade, updateKeyring, clearKeys, refresh]);
 
   return <VaultContext.Provider value={value}>{children}</VaultContext.Provider>;
 }

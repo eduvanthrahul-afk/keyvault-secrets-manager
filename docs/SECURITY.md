@@ -25,11 +25,10 @@ recovery key (32 B random, shown once as KV1-XXXXX-…, with checksum)
   └─ HKDF "recovery-kek"  ─► second wrap of the Account Key
 
 Account Key (32 B random)
-  └─ wraps X25519 private key (identity)
+  └─ wraps the braided identity: X25519 + ML-KEM-1024 + SLH-DSA private keys
 
 Environment Key (32 B random, one per environment, versioned)
-  ├─ sealed to each member's X25519 public key  (ephemeral + sender-static ECDH + HKDF + XChaCha20-Poly1305,
-  │                                              AAD = project | env | key version)
+  ├─ sealed to each member's identity           (braided seal, see below; AAD = project | env | key version)
   ├─ wrapped by each access token's wrapKey
   ├─ encrypts secret name / value / note        (AAD = project | env | secret id | field | version)
   └─ HKDF "blind-index" ─► HMAC-SHA256(name)    (lets the server enforce unique names blindly)
@@ -43,9 +42,29 @@ Environment Key (32 B random, one per environment, versioned)
 - **AEAD context binding.** Every ciphertext carries `kv|v1|secret-v2|<project>|<env>|<secretId>|<field>|<version>` as associated data. A server that moves a production value into development, or swaps a name and a value, causes authentication to fail. The client shows "Integrity check failed".
 - **Client-generated ids.** Secret, project and environment ids are UUIDv4s generated on the client so they can be bound into the AAD before the server sees them.
 - **Public key self-check.** On unlock, the client recomputes its public key from the decrypted private key and refuses a server-supplied public key that doesn't match.
-- **Identity seals and fingerprints.** When adding a member, the server provides their public key. A malicious server could substitute its own. The UI shows a fingerprint and guilloché seal derived from the key and asks the inviter to confirm it out-of-band (the same idea as Signal safety numbers). Verified keys are remembered in a keyring encrypted under the Account Key; every later grant and rotation checks against it, and a key that changed is refused, because a user's key never changes. If the server withholds the keyring, the user is asked to verify again.
-- **Authenticated grants.** Anyone who knows a public key can encrypt to it, so an anonymous sealed key could have been planted by the server, which would then read everything saved under it. Grants (`kv2s.`) therefore mix in the sender's private key, and the client only uses a key sent by itself or by someone in its keyring. Otherwise it asks the user to confirm the sender first.
+- **Identity seals and fingerprints.** When adding a member, the server provides their public key. A malicious server could substitute its own. The UI shows a fingerprint and guilloché seal derived from the key and asks the inviter to confirm it out-of-band (the same idea as Signal safety numbers). Verified keys are remembered in a keyring encrypted under the Account Key; every later grant and rotation checks against it, and a key that changed is refused, because a user's key never changes (except for the one upgrade described below, which must be verified again). If the server withholds the keyring, the user is asked to verify again.
+- **Authenticated grants.** Anyone who knows a public key can encrypt to it, so an anonymous sealed key could have been planted by the server, which would then read everything saved under it. Grants therefore prove who made them, and the client only uses a key sent by itself or by someone in its keyring. Otherwise it asks the user to confirm the sender first.
 - **Rollback detection.** Each browser remembers the highest secret and key versions it has seen (ids and counters in localStorage, no names or values). Older data is hidden and reported. After a genuine database restore the user can accept it.
+
+## Braided sharing (post-quantum)
+
+Passwords, secrets, access tokens, passkeys and one-time links use only symmetric cryptography and hashes with 256-bit keys, which quantum computers do not meaningfully threaten. Sharing an environment key with a person is the one step that needs public-key cryptography, so it is the one step where an attacker could record data today and open it once the maths falls. Version 3 no longer bets that step on a single idea:
+
+```
+                      ┌─ X25519 (ephemeral and sender-static)   elliptic curves
+ environment key ◄────┼─ ML-KEM-1024 (FIPS 203)                 module lattices
+   sealed under       └─ offline phrase (optional, 128 bits)    no public-key maths at all
+   ONE key = HKDF-SHA256(all shared secrets, salt = hash of the whole transcript)
+ signed with            SLH-DSA-SHA2-128f (FIPS 205)            hash functions only
+```
+
+- **Reading** a recorded seal takes a break of every strand in it. **Forging** one takes a break of X25519 *and* of the hash-based signature. Tests simulate each break separately (`packages/crypto/test/braid.test.ts`).
+- **Why not just switch to ML-KEM.** It is the standard answer to quantum computers, but it is young, and results published in November 2026 reduced confidence in lattices without coming near the real parameters. If one strand falls, the others still hold. For the same reason the signature is hash-based and not another lattice scheme.
+- **Offline phrase.** An admin can rotate an environment key with a phrase that members pass on in person or by phone. It is mixed into every seal, so public-key cryptography alone can no longer open the key. Clients remember, in the encrypted keyring, that an environment requires it and refuse a key that arrives without it.
+- **Nothing here is a home-made cipher.** The primitives are public standards. What is specific to KeyVault is how they are combined, and that combination is deliberately simple: one KDF over all secrets, bound to the full transcript.
+- **Upgrading.** An account from before v3 gets new keys the next time its owner signs in with their password. The X25519 part stays so existing grants open, and teammates are asked to verify the new fingerprint. Seals recorded *before* the upgrade are still protected by X25519 alone, so rotate each environment key once afterwards and replace long-lived secrets at their source.
+
+Limits: ML-KEM and SLH-DSA come from `@noble/post-quantum`, which its author has reviewed but which has had no independent audit; because X25519 stays in the braid, a flaw there cannot make sharing weaker than it was in v2. JavaScript cannot promise constant-time execution. The composition itself has not been independently reviewed. TLS and sign-in are outside the braid: use a proxy with post-quantum TLS (the bundled Caddy supports it). Someone who leaves still knows the offline phrase, but not the rotated key it protects. A seal is about 27 KB, so one key rotation can cover roughly 250 people before it reaches the 8 MiB request limit.
 
 ## Passkey unlock (WebAuthn PRF)
 
