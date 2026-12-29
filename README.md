@@ -2,7 +2,7 @@
 
 # KeyVault
 
-**Open-source, zero-knowledge secrets management for teams.**
+**Zero-knowledge secrets management for teams, with source code you can check.**
 Your server stores ciphertext. Nothing else.
 
 [![CI](https://github.com/eduvanthrahul-afk/keyvault-secrets-manager/actions/workflows/ci.yml/badge.svg)](https://github.com/eduvanthrahul-afk/keyvault-secrets-manager/actions/workflows/ci.yml)
@@ -10,7 +10,7 @@ Your server stores ciphertext. Nothing else.
 ![Spring Boot 4](https://img.shields.io/badge/Spring_Boot-4-6DB33F?logo=springboot&logoColor=white)
 ![React 19](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
-![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
+[![License: free trial, then paid](https://img.shields.io/badge/License-free_trial%2C_then_paid-blue.svg)](COMMERCIAL.md)
 
 ![KeyVault landing page: a secret encrypted in the browser, and what the server stores](docs/media/landing.png)
 
@@ -205,4 +205,4 @@ docs/             Security model, architecture, media
 
 ## License
 
-[MIT](LICENSE)
+Free to try for less than 32 days in a row, under the [PolyForm Free Trial License](LICENSE). After that, using KeyVault or anything built on it needs a [paid licence](COMMERCIAL.md). Distributing copies is not allowed without one.

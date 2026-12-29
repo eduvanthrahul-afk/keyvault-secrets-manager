@@ -29,6 +29,7 @@ RUN addgroup -S keyvault && adduser -S keyvault -G keyvault
 USER keyvault
 WORKDIR /app
 COPY --from=server /app.jar app.jar
+COPY LICENSE COMMERCIAL.md ./
 ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75 -XX:+ExitOnOutOfMemoryError"
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=3s --start-period=40s CMD wget -qO- http://127.0.0.1:8080/actuator/health || exit 1

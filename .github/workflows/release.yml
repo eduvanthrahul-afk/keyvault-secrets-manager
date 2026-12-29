@@ -67,7 +67,8 @@ jobs:
         run: |
           mkdir -p out
           sed "s/__KEYVAULT_VERSION__/${GITHUB_REF_NAME}/" deploy/install.sh > out/install.sh
-          cp deploy/docker-compose.yml deploy/Caddyfile out/
+          cp deploy/docker-compose.yml deploy/Caddyfile LICENSE COMMERCIAL.md out/
+          cp LICENSE COMMERCIAL.md apps/cli/ # so npm pack includes them
           cp apps/cli/dist/kv.mjs out/kv.mjs
           (cd apps/cli && npm pack --pack-destination ../../out) && mv out/keyvault-cli-*.tgz out/keyvault-cli.tgz
           (cd out && sha256sum * > SHA256SUMS)
@@ -77,6 +78,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cat > notes.md <<EOF
+          Free to try for less than 32 days in a row. After that you need a [paid licence](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_REF_NAME}/COMMERCIAL.md).
+
           ## Self-host in one command
 
           \`\`\`bash

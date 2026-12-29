@@ -181,7 +181,7 @@ export function Landing() {
         <section className="container closing">
           <div>
             <h2>Run it yourself</h2>
-            <p>KeyVault is open source under the MIT licence. It runs as one container next to PostgreSQL.</p>
+            <p>It runs as one container next to PostgreSQL. Try it free for a month. After that you need a <a href={`${REPO}/blob/main/COMMERCIAL.md`} rel="noreferrer">paid licence</a>.</p>
           </div>
           <div className="cta">{start}<a className="btn lg" href={REPO} rel="noreferrer"><Icon name="github" /> View source</a></div>
         </section>
@@ -189,7 +189,7 @@ export function Landing() {
 
       <footer className="footer">
         <div className="inner">
-          <span>KeyVault, MIT licence</span>
+          <span>KeyVault, free trial then paid licence</span>
           <span className="row" style={{ gap: 16 }}>
             <Link to="/login">Sign in</Link>
             <Link to="/recover">Recover an account</Link>
